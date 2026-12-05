@@ -204,6 +204,7 @@ def capture(project, requested, emit):
             if frame%15==0 or frame==count-1:
                 emit('progress',current=frame+1,total=count,message='Tracking faces')
     offsets=np.zeros(geometry.shape[:-1]+(2,),dtype=np.float32)
+    heads=np.full(valid.shape+(3,3),np.nan,dtype=np.float32)
     channel = {key:i for i,key in enumerate(channels)}
     for i,mask in enumerate(valid):
         if not mask.any():
@@ -213,14 +214,14 @@ def capture(project, requested, emit):
             for c in channels])
         best=np.argmin(score)
         samples=geometry[i,mask]
-        offsets[i,mask]=expression_offsets(samples,samples[best],canonical)
+        offsets[i,mask],heads[i,mask]=expression_offsets(samples,samples[best],canonical)
     for i, mask in enumerate(valid):
         emit('info',message=f'Face tracking Person {actors[i]}: {int(mask.sum())}/{count} frames detected.')
     media,info,tracks=capture_inputs(project)
     if fingerprint(project,media,info,tracks)!=identity:
         raise ValueError('The input or Person tracks changed during face capture.')
     write(project,identity=identity,ids=np.asarray(actors,dtype=np.int32),channels=np.asarray(channels),
-          valid=valid,values=values,offsets=offsets,indices=indices,weights=weights,binding_type=binding)
+          valid=valid,values=values,offsets=offsets,heads=heads,indices=indices,weights=weights,binding_type=binding)
     return len(wanted),False
 
 

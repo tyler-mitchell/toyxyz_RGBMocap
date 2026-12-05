@@ -102,13 +102,15 @@ def expression_offsets(raw, reference, canonical):
     ref = reference*conv
     matrix, bias = similarity(ref[idx],target[idx])
     base = ref@matrix+bias
-    output = []
+    output, heads = [], []
     for sample in raw:
         points = sample*conv
         matrix, bias = similarity(points[idx],target[idx])
         delta = (points@matrix+bias-base)[:,:2]/span
         output.append(np.clip(delta,-.24,.24))
-    return np.asarray(output,dtype=np.float32)
+        # The fit's rotation, row-vector form (points @ head ≈ canonical): the head's pose in the flipped camera.
+        heads.append(matrix/np.cbrt(np.linalg.det(matrix)))
+    return np.asarray(output,dtype=np.float32), np.asarray(heads,dtype=np.float32)
 
 
 class FaceSurface:

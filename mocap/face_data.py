@@ -11,7 +11,7 @@ import numpy as np
 from .people_store import load_people, root_for, safe_child
 from .result_artifacts import file_stat
 
-VERSION = 2
+VERSION = 3
 FILE = 'face_capture.npz'
 CHANNELS = '''browDownLeft browDownRight browInnerUp browOuterUpLeft browOuterUpRight
 cheekPuff cheekSquintLeft cheekSquintRight eyeBlinkLeft eyeBlinkRight
