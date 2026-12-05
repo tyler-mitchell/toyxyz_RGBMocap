@@ -77,6 +77,13 @@ def grouped_take_jobs(root, inference, pending, post):
     return grouped_jobs(inference, root) + pending + post
 
 
+def face_jobs(root, people, flow):
+    """FlowHMR's face head reads the face track, which reads the exported takes: queue it after them for those people."""
+    if not flow or not (flow.get('sam_upper_body') and flow.get('face_head')):
+        return []
+    return [('face_track', ['--project', str(root), *[flag for ident in people for flag in ('--person', str(ident))]])]
+
+
 def export_row(project, kind, source, target, name, options, *, people_root=None, person_id=None):
     row = dict(project=str(project), kind=kind, source=str(source), target=str(target))
     row.update(rig_name=name, prepend_tpose=options.get('prepend_tpose', False),

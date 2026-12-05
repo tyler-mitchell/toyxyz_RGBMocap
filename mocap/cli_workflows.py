@@ -21,7 +21,7 @@ from .resource_safety import load as resource_safety
 from .single_actor import preferences
 from .storage import atomic_json, project_key, sha256
 from .take_selection import diagnose_take
-from .workflow_jobs import export_row, grouped_take_jobs, next_job, person_jobs, take_jobs, video_jobs
+from .workflow_jobs import export_row, face_jobs, grouped_take_jobs, next_job, person_jobs, take_jobs, video_jobs
 
 CAMERA_REFINEMENT_MODELS = ('flowhmr', 'exmr')
 
@@ -341,7 +341,8 @@ def reconstruct(args, report):
                      fps_mode=args.fps_mode)
     project = run_jobs(jobs, None, env, report)
     if not discovery:
-        track_faces(project, flow, None, report)
+        from .face_data import root_for
+        run_jobs(face_jobs(root_for(project), [1], flow), project, env, report)
         return reconstruction_result(args, project, result=kind)
 
     group = load_people(project)
@@ -387,22 +388,10 @@ def reconstruct(args, report):
         published.extend(paths)
     if not published:
         raise WorkerError('No take was prepared for the selected people.')
-    run_jobs(grouped_take_jobs(project, inference, [], post), project, env, report)
+    run_jobs(grouped_take_jobs(project, inference, [], post) + face_jobs(project, names or [1], flow), project, env, report)
     if args.model != 'flowhmr':
         prepare_people_scene(project, env, report)
-    track_faces(project, flow, names, report)
     return reconstruction_result(args, project, result=kind, takes=[str(path) for path in published])
-
-
-def track_faces(project, flow, people, report):
-    """FlowHMR's face head reads the face track, so a reconstruction with it on tracks the faces it reconstructed."""
-    if flow is None or not (flow['sam_upper_body'] and flow['face_head']):
-        return
-    from .face_data import root_for
-    flags = ['--project', str(root_for(project))]
-    for ident in people or [1]:
-        flags += ['--person', str(ident)]
-    run_worker('face_track', flags, environment('auto'), report)
 
 
 def select_takes(args):
