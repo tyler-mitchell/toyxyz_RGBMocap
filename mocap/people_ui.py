@@ -842,7 +842,6 @@ class PeopleWorkspace:
         self._people_stages=[s for s in stages if s!='track']
         self._people_batch=True
         self._people_inference_jobs=[];self._people_post_jobs=[]
-        self._people_ids=[person['id'] for person in selected]
         self._people_return_id=self.active_person_id if any(p['id']==self.active_person_id for p in selected) else selected[0]['id']
         self._people_return_project=None
         self._people_result=result or self.active_result
@@ -855,16 +854,15 @@ class PeopleWorkspace:
         if event['type']=='person_prepared':
             # Explicit project arguments prevent a later UI selection from changing
             # which person's worker, contact edits, or exports are being processed.
-            from .workflow_jobs import face_jobs, grouped_take_jobs, take_jobs
+            from .workflow_jobs import grouped_take_jobs, take_jobs
             jobs, deferred = take_jobs(event['projects'], self._people_stages, self._people_result)
             # Prepare every actor's original camera/motion before resolving the
             # one automatic scene plane or committing any corrected exports.
             self._people_inference_jobs.extend(jobs)
             self._people_post_jobs.extend(deferred)
             if not any(stage=='person' for stage,_ in self.jobs):
-                flow = self.selected_flow_options() if self.model_choice.currentData()=='flowhmr' else None
                 self.jobs = grouped_take_jobs(self.people_root, self._people_inference_jobs,
-                                              self.jobs, self._people_post_jobs) + face_jobs(self.people_root, self._people_ids, flow)
+                                              self.jobs, self._people_post_jobs)
                 self._people_inference_jobs=[];self._people_post_jobs=[]
             return True
         if event['type']=='people_found':

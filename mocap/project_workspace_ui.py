@@ -33,6 +33,7 @@ DEFAULT_SETTINGS = {
         'sam_upper_body': ('flow_sam_upper_body', None),
         'face_head': ('flow_face_head', None),
         'sam_pelvis_height': ('flow_sam_pelvis_height', None),
+        'flow_guidance': ('flow_guidance', 'FlowHMR Guidance'),
         'refine_camera_rotation': ('flowhmr_background', None),
     }),
     'exmr_options': ('ExMR', {
@@ -68,7 +69,7 @@ PROJECT_DEFAULT_GROUPS = ('flow_options', 'exmr_options', 'prompthmr_options', '
 DEFAULT_RESOURCE_MODE = 'auto'
 GVHMR_DEFAULTS = dict(htd=True, footmr=True, handflow=True)
 FLOW_DEFAULTS = dict(camera_interval=0, vggt_opt=DEFAULT_ENABLED, fast_sam=True, sam_batch4=True, sam_gpu_crop=True,
-                     sam_hand_stride4=True, hamer=False)
+                     sam_hand_stride4=True, hamer=False, flow_guidance=1.)
 
 
 class DefaultSettingsDialog(QDialog):
@@ -122,7 +123,7 @@ class ModelWorkspace:
                     sam_batch4=self.flow_batch4.isChecked(), sam_gpu_crop=self.flow_gpu_crop.isChecked(),
                     sam_hand_stride4=self.flow_hand_stride4.isChecked(),hamer=self.flow_hamer.isChecked(),
                     sam_upper_body=self.flow_sam_upper_body.isChecked(),face_head=self.flow_face_head.isChecked(),
-                    sam_pelvis_height=self.flow_sam_pelvis_height.isChecked())
+                    sam_pelvis_height=self.flow_sam_pelvis_height.isChecked(),flow_guidance=self.flow_guidance.value())
 
     def workspace_settings(self):
         return dict(result=self.active_result,correction=self.selected_correction_options(),
@@ -156,6 +157,7 @@ class ModelWorkspace:
         self.flow_gpu_crop.setChecked(flow['sam_gpu_crop'])
         self.flow_hand_stride4.setChecked(flow['sam_hand_stride4'])
         self.flow_hamer.setChecked(flow['hamer'])
+        self.flow_guidance.setValue(flow['flow_guidance'])
         exmr = {**EXMR_DEFAULTS, **settings.get('exmr_options', {})}
         self.exmr_camera.setCurrentIndex(self.exmr_camera.findData(exmr['static_camera']))
         self.exmr_smoothing.setChecked(exmr['smoothing'] == 'global')
@@ -170,6 +172,8 @@ class ModelWorkspace:
             value = value == 'global'
         if type(value) is bool:
             return 'On' if value else 'Off'
+        if key == 'flow_guidance' and type(value) in (int, float):
+            return f'{value:g}'
         return None
 
     def confirm_default_settings(self, settings, *, reset):

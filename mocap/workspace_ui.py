@@ -549,6 +549,10 @@ def build_workspace(w):
         check.setChecked(True)
         flow_camera.addWidget(check)
         check.toggled.connect(lambda _: w.update_readiness())
+    w.flow_guidance=QDoubleSpinBox();w.flow_guidance.setRange(1,10);w.flow_guidance.setDecimals(1);w.flow_guidance.setSingleStep(.5)
+    w.flow_guidance.setPrefix('Guidance ');w.flow_guidance.setValue(1)
+    w.flow_guidance.setToolTip(tooltip_text('FlowHMR classifier-free guidance. 1 is FlowHMR\'s default; higher values make the motion follow the video more closely than the motion prior, at about twice the FlowHMR time and memory. Applies on Reconstruct.'))
+    flow_camera.addWidget(w.flow_guidance)
     flow_camera.addWidget(QLabel('Camera / Sampling'))
     w.flow_sampling = QComboBox()
     for label, interval in [('Moving / Unknown - Auto', 0), ('Static Camera', -1), ('Every Frame', 1), ('Every 2 Frames', 2), ('Every 5 Frames', 5), ('Every 10 Frames', 10), ('Every 30 Frames', 30)]:

@@ -794,6 +794,7 @@ class MainWindow(FirstPersonWorkspace,PreviewExportWorkspace,GemXWorkspace,Promp
         self.flow_hamer.setEnabled(not self.busy)
         self.flow_sam_upper_body.setEnabled(not self.busy)
         self.flow_sam_pelvis_height.setEnabled(not self.busy)
+        self.flow_guidance.setEnabled(not self.busy)
         self.flow_face_head.setEnabled(not self.busy and self.flow_sam_upper_body.isChecked())
         self.flow_acceleration.setVisible(self.fast_sam.isChecked())
         self.flow_acceleration.setEnabled(not self.busy)
@@ -1133,6 +1134,8 @@ class MainWindow(FirstPersonWorkspace,PreviewExportWorkspace,GemXWorkspace,Promp
         self.flow_sam_upper_body.setChecked(flow['sam_upper_body'])
         self.flow_face_head.setChecked(flow['face_head'])
         self.flow_sam_pelvis_height.setChecked(flow['sam_pelvis_height'])
+        from .flow_sam import saved_guidance
+        self.flow_guidance.setValue(saved_guidance(project,manifest))
         from .exmr_options import saved as saved_exmr
         exmr=saved_exmr(project,manifest)
         self.exmr_camera.setCurrentIndex(self.exmr_camera.findData(exmr['static_camera']))
