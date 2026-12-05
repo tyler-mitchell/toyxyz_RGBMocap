@@ -17,7 +17,13 @@ NECK = (12, 15)    # SMPL-H neck, head
 USED = [3, 4, 9, 10, 67, 68, 69]  # MHR70 ears, hips, acromions, neck
 
 
-def _basis(across, up):
+def _basis(across, up, upright=False):
+    """Columns x (across), y (up), z; `upright` keeps `up` exact and lets `across` only set the facing."""
+    if upright:
+        y = up / np.linalg.norm(up, axis=-1, keepdims=True)
+        z = np.cross(across, y)
+        z /= np.linalg.norm(z, axis=-1, keepdims=True)
+        return np.stack((np.cross(y, z), y, z), axis=-1)
     x = across / np.linalg.norm(across, axis=-1, keepdims=True)
     z = np.cross(x, up)
     z /= np.linalg.norm(z, axis=-1, keepdims=True)
@@ -40,14 +46,35 @@ def _spread(local, parents, joints, change):
     return local
 
 
-def follow_sam(keypoints, local, parents, camera):
-    """keypoints (n, 70, 3) SAM camera points; local (n, 52, 3, 3) SMPL-H rotations; camera (n, 3, 3) world to camera."""
+def _shrug(local, parents, offsets, chest, points, valid):
+    """Turn each collar so its bone points, in the chest's frame, where SAM's neck-to-acromion line points."""
+    for collar, shoulder, acromion in ((13, 16, 67), (14, 17, 68)):
+        world = _globals(local, parents)
+        body = Rotation.from_matrix(world[:, 9])
+        generated = body.inv().apply(Rotation.from_matrix(world[:, collar]).apply(offsets[shoulder] - offsets[collar]))
+        seen = np.einsum('tji,tj->ti', chest, points[:, acromion] - points[:, 69])
+        seen /= np.linalg.norm(seen, axis=-1, keepdims=True) + 1e-9
+        generated /= np.linalg.norm(generated, axis=-1, keepdims=True)
+        # The take-constant turn between SAM's acromion line and the SMPL-H collar bone, then each frame's remainder.
+        offset, _ = Rotation.align_vectors(generated[valid], seen[valid])
+        target = offset.apply(seen)
+        axis = np.cross(generated, target)
+        angle = np.arctan2(np.linalg.norm(axis, axis=-1), (generated * target).sum(-1))
+        turn = np.where(valid[:, None], axis / (np.linalg.norm(axis, axis=-1, keepdims=True) + 1e-9) * angle[:, None], 0.)
+        local = _spread(local, parents, (collar,), gaussian_filter1d(body.apply(turn), 1, axis=0))
+    return local
+
+
+def follow_sam(keypoints, local, parents, camera, offsets):
+    """keypoints (n, 70, 3) SAM camera points; local (n, 52, 3, 3) SMPL-H rotations; camera (n, 3, 3) world to camera;
+    offsets (52, 3) the shaped rest joints."""
     valid = np.isfinite(keypoints[:, USED]).all((1, 2))
     if valid.sum() < 2:
         return local
     points = np.nan_to_num(keypoints)
     ears, neck = (points[:, 3] + points[:, 4]) / 2, points[:, 69]
-    chest = _basis(points[:, 68] - points[:, 67], neck - (points[:, 9] + points[:, 10]) / 2)
+    # Hips to neck sets the chest's lean and roll; the acromions, which also shrug, only set where it faces.
+    chest = _basis(points[:, 68] - points[:, 67], neck - (points[:, 9] + points[:, 10]) / 2, upright=True)
     head = _basis(points[:, 4] - points[:, 3], ears - neck)
     seen = Rotation.from_matrix(np.where(valid[:, None, None], camera.transpose(0, 2, 1) @ chest, np.eye(3)))
     local = local.copy()
@@ -56,6 +83,7 @@ def follow_sam(keypoints, local, parents, camera):
     target = seen * (generated[valid].inv() * seen[valid]).mean().inv()
     change = np.where(valid[:, None], (target * generated.inv()).as_rotvec(), 0.)
     local = _spread(local, parents, SPINE, gaussian_filter1d(change, 1, axis=0))
+    local = _shrug(local, parents, offsets, chest, points, valid)
 
     world = _globals(local, parents)
     body, generated = Rotation.from_matrix(world[:, 9]), Rotation.from_matrix(world[:, 15])
