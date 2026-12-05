@@ -345,7 +345,6 @@ def reconstruct(args, report):
                      fps_mode=args.fps_mode)
     project = run_jobs(jobs, None, env, report)
     if not discovery:
-        from .face_data import root_for
         run_jobs(face_jobs(root_for(project), [1], flow), project, env, report)
         return reconstruction_result(args, project, result=kind)
 
