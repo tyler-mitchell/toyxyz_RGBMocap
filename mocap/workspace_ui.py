@@ -543,9 +543,9 @@ def build_workspace(w):
     w.flow_sam_upper_body.setToolTip(tooltip_text('Turn the spine, collars, neck and head to SAM 3D Body\'s per-frame keypoints wherever its skeleton is plausible. Keeps FlowHMR\'s placement, legs and hands. Applies on Prepare Preview.'))
     w.flow_face_head=QCheckBox('Head from Face Track')
     w.flow_face_head.setToolTip(tooltip_text('Take the head rotation from the face track on frames where the face was tracked facing the camera. Uses the face track (Face Capture, or the CLI reconstruction, which tracks faces when this is on). Requires SAM Upper Body. Applies on Prepare Preview.'))
-    w.flow_sam_bounce=QCheckBox('Bounce from SAM')
-    w.flow_sam_bounce.setToolTip(tooltip_text('Take the body\'s fast rise and dip (the bounce of a groove, faster than half a second) from SAM 3D Body\'s per-frame pelvis. Slower height changes and the horizontal path stay FlowHMR\'s. Applies on Prepare Preview.'))
-    for check in (w.flow_sam_upper_body,w.flow_face_head,w.flow_sam_bounce):
+    w.flow_sam_pelvis_height=QCheckBox('Pelvis Height from SAM')
+    w.flow_sam_pelvis_height.setToolTip(tooltip_text('Take the pelvis height\'s high-frequency motion (above a half-second Gaussian trend) from SAM 3D Body\'s per-frame pelvis. The low-frequency height and the horizontal path stay FlowHMR\'s. Applies on Prepare Preview.'))
+    for check in (w.flow_sam_upper_body,w.flow_face_head,w.flow_sam_pelvis_height):
         check.setChecked(True)
         flow_camera.addWidget(check)
         check.toggled.connect(lambda _: w.update_readiness())

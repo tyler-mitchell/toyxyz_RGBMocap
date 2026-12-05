@@ -92,11 +92,12 @@ def _seen(keypoints):
     return valid & ((ratio > .75) & (ratio < 4 / 3)).all(1), points
 
 
-def follow_bounce(keypoints, trans, camera, trend=15):
-    """trans (n, 3) the root's world translation; camera (n, 3, 3) world to camera. FlowHMR's prior also flattens the
-    body's bounce (the rise and dip of a groove); SAM's pelvis of every frame still shows it. The pelvis height's motion
-    faster than a `trend`-frame Gaussian (half a second at 30 fps) is taken from SAM's pelvis, seen in the world through
-    the camera; slower height changes (stepping up, sitting) and the horizontal path stay FlowHMR's."""
+def follow_pelvis_height(keypoints, trans, camera, trend=15):
+    """trans (n, 3) the root's world translation; camera (n, 3, 3) world to camera. FlowHMR's prior also attenuates
+    the pelvis's vertical oscillation, which SAM's per-frame pelvis keeps. The high-pass component of the root height
+    (its residual from a `trend`-frame Gaussian low-pass, half a second at 30 fps) is replaced by the same component of
+    SAM's pelvis height, seen in the world through the camera; the low-pass height (stepping up, sitting) and the
+    horizontal path stay FlowHMR's."""
     valid, points = _seen(keypoints)
     if valid.sum() < 2:
         return trans
@@ -138,8 +139,8 @@ def follow_sam(keypoints, local, parents, camera, offsets, face=None):
         tracked &= (facing < 60) & (np.degrees((Rotation.from_rotvec(median).inv() * Rotation.from_rotvec(steps)).magnitude()) < 20)
     joints = NECK
     if tracked.sum() >= 2:
-        # With the face's own rotation for the head, the neck and head move apart, as in a head isolation: the neck
-        # follows SAM's neck-to-ears line (where the head sits over the chest), and the head alone takes the face's turn.
+        # With the face's own rotation for the head, neck flexion and head orientation are solved separately: the neck
+        # follows SAM's neck-to-ears line (the head's translation over the chest), and the head alone takes the face's turn.
         local = _aim(local, parents, offsets, chest, 12, 15, ears - neck, valid)
         head, valid, joints = np.where(tracked[:, None, None], face, np.eye(3)), tracked, NECK[1:]
     world = _globals(local, parents)
