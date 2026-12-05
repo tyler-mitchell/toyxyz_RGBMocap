@@ -71,9 +71,10 @@ def _shrug(local, parents, offsets, chest, points, valid):
     return local
 
 
-def follow_sam(keypoints, local, parents, camera, offsets):
+def follow_sam(keypoints, local, parents, camera, offsets, face=None):
     """keypoints (n, 70, 3) SAM camera points; local (n, 52, 3, 3) SMPL-H rotations; camera (n, 3, 3) world to camera;
-    offsets (52, 3) the shaped rest joints."""
+    offsets (52, 3) the shaped rest joints; face (n, 3, 3) optional head rotations in the same camera, NaN untracked:
+    the face track's fit to MediaPipe's canonical face, which sees the head more directly than SAM's ears."""
     valid = np.isfinite(keypoints[:, USED]).all((1, 2))
     if valid.sum() < 2:
         return local
@@ -99,6 +100,9 @@ def follow_sam(keypoints, local, parents, camera, offsets):
     local = _spread(local, parents, SPINE, gaussian_filter1d(change, 1, axis=0))
     local = _shrug(local, parents, offsets, chest, points, valid)
 
+    tracked = np.isfinite(face).all((1, 2)) & valid if face is not None else np.zeros_like(valid)
+    if tracked.sum() >= 2:
+        head, valid = np.where(tracked[:, None, None], face, np.eye(3)), tracked
     world = _globals(local, parents)
     body, generated = Rotation.from_matrix(world[:, 9]), Rotation.from_matrix(world[:, 15])
     on_chest = Rotation.from_matrix(np.where(valid[:, None, None], chest.transpose(0, 2, 1) @ head, np.eye(3)))
