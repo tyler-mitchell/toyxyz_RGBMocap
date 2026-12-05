@@ -253,6 +253,8 @@ def prepare_preview(args, report):
     if not args.dry_run:
         for path, kind in jobs:
             run_worker('rig', ['--project', str(path), '--result', kind], env, report)
-        if group and args.model != 'flowhmr':
+        # FlowHMR's rig job refreshes the shared cameras itself (flow_placement.ensure_group), but a take whose
+        # placement and export are current queues none; prepare_people_scene is a no-op when the cameras are current.
+        if group:
             prepare_people_scene(root, env, report)
     return {'project': str(root), 'dry_run': args.dry_run, 'rig_jobs': [str(path) for path, _ in jobs]}
