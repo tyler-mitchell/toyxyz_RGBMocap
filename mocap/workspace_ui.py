@@ -540,7 +540,7 @@ def build_workspace(w):
     flow_camera.addWidget(w.flow_hamer)
     w.flow_hamer.toggled.connect(lambda _: w.update_readiness())
     w.flow_sam_upper_body=QCheckBox('SAM Upper Body')
-    w.flow_sam_upper_body.setToolTip(tooltip_text('Turn the spine, collars, neck and head to SAM 3D Body\'s per-frame keypoints wherever its skeleton is plausible. Keeps FlowHMR\'s placement, legs and hands. Applies on Prepare Preview.'))
+    w.flow_sam_upper_body.setToolTip(tooltip_text('Give the chest, collars, neck and head SAM 3D Body\'s per-frame joint rotations, each relative to its parent, wherever its skeleton is plausible. Keeps FlowHMR\'s placement, legs and hands. Applies on Prepare Preview.'))
     w.flow_face_head=QCheckBox('Head from Face Track')
     w.flow_face_head.setToolTip(tooltip_text('Take the head rotation from the face track on frames where the face was tracked facing the camera. Uses the face track (Face Capture, or the CLI reconstruction, which tracks faces when this is on). Requires SAM Upper Body. Applies on Prepare Preview.'))
     w.flow_sam_pelvis_height=QCheckBox('Pelvis Height from SAM')
