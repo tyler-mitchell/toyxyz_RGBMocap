@@ -55,7 +55,6 @@ def context(project,generated=False):
     state=json.loads((project/'project.json').read_text(encoding='utf-8'))
     inputs={name:file_stat(project/name) for name in ('flow_prediction.pt','flow_placement.json','flow_camera.npz','tracking.npz')}
     if (project/'flow_sam_pose.npz').is_file():inputs['flow_sam_pose.npz']=file_stat(project/'flow_sam_pose.npz')
-    if (root/'face_capture.npz').is_file():inputs['face_capture.npz']=file_stat(root/'face_capture.npz')
     from .flow_hamer import prediction_name
     selected=prediction_name(project,generated=generated)
     if selected!='flow_prediction.pt':inputs[selected]=file_stat(project/selected)
@@ -130,17 +129,8 @@ def ensure(project,generated=False,body=None):
     if (project/'flow_sam_pose.npz').is_file():
         from .flow_upper_body import follow_sam
         with np.load(project/'flow_sam_pose.npz',allow_pickle=False) as data:keypoints=data['keypoints']
-        face=None
-        person=next((int(part[7:]) for part in project.parts if part.startswith('person_')),None)
-        if (root/'face_capture.npz').is_file() and person is not None:
-            with np.load(root/'face_capture.npz',allow_pickle=False) as data:ids,heads=data['ids'].tolist(),data['heads']
-            if person in ids:
-                begin,end=state.get('person_frames') or (0,n)
-                # Row-vector fits in upstream's (1,-1,-1)-flipped camera; as column rotations in the OpenCV camera: C @ M.
-                face=np.diag([1.,-1.,-1.])@heads[ids.index(person),begin:end].astype(np.float64)
         if len(keypoints)==n:
-            local=follow_sam(keypoints,rot6d_to_rotation_matrix(placed['rot6d'][0]).double().numpy(),body.parents.numpy(),fit['camera_rotation'],joints,
-                             face if face is not None and len(face)==n else None)
+            local=follow_sam(keypoints,rot6d_to_rotation_matrix(placed['rot6d'][0]).double().numpy(),body.parents.numpy(),fit['camera_rotation'],joints)
             placed['rot6d'][0]=rotation_matrix_to_rot6d(torch.from_numpy(local).to(placed['rot6d'].dtype))
     placed['root_rot6d']=placed['rot6d'][:,:,0];placed['body_rot6d']=placed['rot6d'][:,:,1:]
     # Upstream debug fields are in take WV, not the committed scene WV.
