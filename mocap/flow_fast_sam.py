@@ -95,7 +95,8 @@ def extract_batch(extractor, images, boxes, intrinsics, gpu_crops=False, placeme
             pose = (output if not len(sampled) else output[0])['mhr']
             joints = pose['pred_keypoints_3d'].detach().cpu().numpy()
             camera = pose['pred_cam_t'].detach().cpu().numpy()
-            people = [dict(pred_keypoints_3d=joints[i], pred_cam_t=camera[i]) for i in range(count)]
+            rotations = pose['joint_global_rots'].detach().float().cpu().numpy()
+            people = [dict(pred_keypoints_3d=joints[i], pred_cam_t=camera[i], pred_global_rots=rotations[i]) for i in range(count)]
         return tokens, people
     finally:
         body.clear()

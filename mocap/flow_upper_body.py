@@ -1,35 +1,26 @@
-"""Pull FlowHMR's spine, neck and head toward SAM 3D Body's per-frame pose.
+"""Pull FlowHMR's chest, collars, neck and head toward SAM 3D Body's per-frame joint rotations.
 
 FlowHMR generates motion from per-frame SAM tokens, and its motion prior shrinks small, fast upper-body
-motion (torso bob, shoulder rolls, nods). SAM 3D Body's own keypoints of every frame, kept in
-flow_sam_pose.npz, still show it. Each frame's chest (acromion line across, hips to neck up) and head
-(ear line across, neck to ears up) from those keypoints replace FlowHMR's chest and head-on-chest
-orientation. One constant offset per part, averaged over the take, removes the difference between the two
-skeletons' definitions, so the take's posture stays FlowHMR's and only the frame-to-frame motion follows
-SAM. The chest change is spread over the three spine joints. With a face track, the neck aims along SAM's
-neck-to-ears line and the head alone takes the face's rotation; without one, the head change is spread over
-neck and head.
+motion (torso bob, shoulder rolls, nods). SAM 3D Body's own MHR fit of every frame still shows it: its global
+joint rotations, kept in flow_sam_pose.npz, are the articulation the image shows. Each upper-body joint takes
+SAM's rotation relative to its parent (chest on pelvis, collars and neck on chest, head on neck), so FlowHMR keeps
+the root orientation and trajectory and the camera's world estimate never enters the articulation. One constant
+turn per joint, averaged over the take, maps MHR's joint frames onto SMPL-H's, so the take's posture stays
+FlowHMR's and the frame-to-frame motion follows SAM. The chest change is spread over the three spine joints. A
+face track, where it sees the face, replaces SAM's head rotation.
 """
 import numpy as np
 from scipy.ndimage import gaussian_filter1d, median_filter
 from scipy.spatial.transform import Rotation
 
 SPINE = (3, 6, 9)  # SMPL-H spine1, spine2, spine3; spine3 carries the chest
-NECK = (12, 15)    # SMPL-H neck, head
 USED = [3, 4, 9, 10, 67, 68, 69]  # MHR70 ears, hips, acromions, neck
-
-
-def _basis(across, up, upright=False):
-    """Columns x (across), y (up), z; `upright` keeps `up` exact and lets `across` only set the facing."""
-    if upright:
-        y = up / np.linalg.norm(up, axis=-1, keepdims=True)
-        z = np.cross(across, y)
-        z /= np.linalg.norm(z, axis=-1, keepdims=True)
-        return np.stack((np.cross(y, z), y, z), axis=-1)
-    x = across / np.linalg.norm(across, axis=-1, keepdims=True)
-    z = np.cross(x, up)
-    z /= np.linalg.norm(z, axis=-1, keepdims=True)
-    return np.stack((x, np.cross(z, x), z), axis=-1)
+# MHR v1 rig joints (joint_names in its rig.npz) and the SMPL-H joints they drive, in parent-first order:
+# root, c_spine3, l_clavicle, r_clavicle, c_neck, c_head -> pelvis, spine3, left collar, right collar, neck, head.
+MHR = (1, 37, 74, 38, 110, 113)
+SMPLH = (0, 9, 13, 14, 12, 15)
+# Each driven joint (index into SMPLH) and the joint its rotation is taken relative to.
+CHAIN = ((1, 0), (2, 1), (3, 1), (4, 1), (5, 4))
 
 
 def _globals(local, parents):
@@ -51,30 +42,6 @@ def _spread(local, parents, joints, change):
     for joint in joints:
         parent = Rotation.from_matrix(_globals(local, parents)[:, parents[joint]])
         local[:, joint] = (parent.inv() * step * parent).as_matrix() @ local[:, joint]
-    return local
-
-
-def _aim(local, parents, offsets, chest, bone, child, line, valid):
-    """Turn `bone` so the bone to `child` points, in the chest's frame, where SAM's `line` (n, 3, camera) points."""
-    world = _globals(local, parents)
-    body = Rotation.from_matrix(world[:, 9])
-    generated = body.inv().apply(Rotation.from_matrix(world[:, bone]).apply(offsets[child] - offsets[bone]))
-    seen = np.einsum('tji,tj->ti', chest, line)
-    seen /= np.linalg.norm(seen, axis=-1, keepdims=True) + 1e-9
-    generated /= np.linalg.norm(generated, axis=-1, keepdims=True)
-    # The take-constant turn between SAM's line and the SMPL-H bone, then each frame's remainder.
-    offset, _ = Rotation.align_vectors(generated[valid], seen[valid])
-    target = offset.apply(seen)
-    axis = np.cross(generated, target)
-    angle = np.arctan2(np.linalg.norm(axis, axis=-1), (generated * target).sum(-1))
-    turn = axis / (np.linalg.norm(axis, axis=-1, keepdims=True) + 1e-9) * angle[:, None]
-    return _spread(local, parents, (bone,), gaussian_filter1d(_fill(body.apply(turn), valid), 1, axis=0))
-
-
-def _shrug(local, parents, offsets, chest, points, valid):
-    """Turn each collar so its bone points, in the chest's frame, where SAM's neck-to-acromion line points."""
-    for collar, shoulder, acromion in ((13, 16, 67), (14, 17, 68)):
-        local = _aim(local, parents, offsets, chest, collar, shoulder, points[:, acromion] - points[:, 69], valid)
     return local
 
 
@@ -108,26 +75,22 @@ def follow_pelvis_height(keypoints, trans, camera, trend=15):
     return trans
 
 
-def follow_sam(keypoints, local, parents, camera, offsets, face=None):
-    """keypoints (n, 70, 3) SAM camera points; local (n, 52, 3, 3) SMPL-H rotations; camera (n, 3, 3) world to camera;
-    offsets (52, 3) the shaped rest joints; face (n, 3, 3) optional head rotations in the same camera, NaN untracked:
-    the face track's fit to MediaPipe's canonical face, which sees the head more directly than SAM's ears."""
-    valid, points = _seen(keypoints)
+def follow_sam(keypoints, rotations, local, parents, camera, face=None):
+    """keypoints (n, 70, 3) SAM camera points; rotations (n, 6, 3, 3) SAM's global rotations of the MHR joints, in the
+    same camera, NaN where unseen; local (n, 52, 3, 3) SMPL-H rotations; camera (n, 3, 3) world to camera; face (n, 3, 3)
+    optional head rotations in the same camera, NaN untracked: the face track's fit to MediaPipe's canonical face."""
+    valid = _seen(keypoints)[0] & np.isfinite(rotations).all((1, 2, 3))
     if valid.sum() < 2:
         return local
-    ears, neck = (points[:, 3] + points[:, 4]) / 2, points[:, 69]
-    # Hips to neck sets the chest's lean and roll; the acromions, which also shrug, only set where it faces.
-    chest = _basis(points[:, 68] - points[:, 67], neck - (points[:, 9] + points[:, 10]) / 2, upright=True)
-    head = _basis(points[:, 4] - points[:, 3], ears - neck)
-    seen = Rotation.from_matrix(np.where(valid[:, None, None], camera.transpose(0, 2, 1) @ chest, np.eye(3)))
-    local = local.copy()
+    local, world = local.copy(), _globals(local, parents)
+    to_world = camera.transpose(0, 2, 1)
 
-    generated = Rotation.from_matrix(_globals(local, parents)[:, 9])
-    target = seen * (generated[valid].inv() * seen[valid]).mean().inv()
-    change = _fill((target * generated.inv()).as_rotvec(), valid)
-    local = _spread(local, parents, SPINE, gaussian_filter1d(change, 1, axis=0))
-    local = _shrug(local, parents, offsets, chest, points, valid)
+    def mapped(seen, used, joint):
+        """`seen` camera rotations in the world, turned by the take-constant offset from that frame to SMPL-H's `joint`."""
+        seen = Rotation.from_matrix(to_world @ np.where(used[:, None, None], seen, np.eye(3)))
+        return seen * (seen[used].inv() * Rotation.from_matrix(world[used, joint])).mean()
 
+    target = [mapped(rotations[:, part], valid, joint) for part, joint in enumerate(SMPLH)]
     tracked = np.isfinite(face).all((1, 2)) & valid if face is not None else np.zeros_like(valid)
     if tracked.sum() >= 2:
         # Past 60 deg from facing the camera the far side's landmarks are guessed; a fit more than 20 deg off the
@@ -137,16 +100,15 @@ def follow_sam(keypoints, local, parents, camera, offsets, face=None):
         steps = (fits[tracked][0].inv() * fits).as_rotvec()
         median = median_filter(_fill(steps, tracked), size=(15, 1), mode='nearest')
         tracked &= (facing < 60) & (np.degrees((Rotation.from_rotvec(median).inv() * Rotation.from_rotvec(steps)).magnitude()) < 20)
-    joints = NECK
     if tracked.sum() >= 2:
-        # With the face's own rotation for the head, neck flexion and head orientation are solved separately: the neck
-        # follows SAM's neck-to-ears line (the head's translation over the chest), and the head alone takes the face's turn.
-        local = _aim(local, parents, offsets, chest, 12, 15, ears - neck, valid)
-        head, valid, joints = np.where(tracked[:, None, None], face, np.eye(3)), tracked, NECK[1:]
-    world = _globals(local, parents)
-    body, generated = Rotation.from_matrix(world[:, 9]), Rotation.from_matrix(world[:, 15])
-    on_chest = Rotation.from_matrix(np.where(valid[:, None, None], chest.transpose(0, 2, 1) @ head, np.eye(3)))
-    generated_on_chest = body.inv() * generated
-    target = on_chest * (generated_on_chest[valid].inv() * on_chest[valid]).mean().inv()
-    change = _fill((body * target * generated_on_chest.inv() * body.inv()).as_rotvec(), valid)
-    return _spread(local, parents, joints, gaussian_filter1d(change, 1, axis=0))
+        # The face sees the head more directly than the body fit does: where it is tracked, it gives the head.
+        from_face = mapped(face, tracked, SMPLH[5])
+        target[5] = Rotation.from_matrix(np.where(tracked[:, None, None], from_face.as_matrix(), target[5].as_matrix()))
+    for part, base in CHAIN:
+        current = _globals(local, parents)
+        joint = SMPLH[part]
+        # SAM's rotation of this joint relative to its parent, carried by FlowHMR's (already corrected) parent.
+        wanted = Rotation.from_matrix(current[:, SMPLH[base]]) * target[base].inv() * target[part]
+        change = _fill((wanted * Rotation.from_matrix(current[:, joint]).inv()).as_rotvec(), valid)
+        local = _spread(local, parents, SPINE if joint == 9 else (joint,), gaussian_filter1d(change, 1, axis=0))
+    return local

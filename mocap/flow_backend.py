@@ -194,6 +194,7 @@ def identity(project,stage):
         code['sam_source']=source_identity(saved_fast_sam(project,state))
         code['sam_acceleration']=acceleration_options(project,state)
         code['hamer_boxes']=hamer
+        code['sam_pose']=['keypoints','rotations']  # flow_sam_pose.npz contents: older captures lack the rotations
     if stage=='flowhmr' and hamer:code['hamer']=hamer_identity()
     import torch
     signature = dict(version=VERSION,stage=stage,inputs=files,camera_interval=selected if stage=='flow_camera' else None,
@@ -305,6 +306,8 @@ def _features(project, emit, low_memory, camera_intrinsics):
     cap=cv2.VideoCapture(str(project/'input.mp4'));cap.set(cv2.CAP_PROP_N_THREADS,2) if hasattr(cv2,'CAP_PROP_N_THREADS') else None
     from .flow_sam import extract_tokens
     tokens=torch.empty((n,3072),dtype=torch.float32);anchors=[];keypoints=np.full((n,70,3),np.nan,np.float32)
+    from .flow_upper_body import MHR
+    rotations=np.full((n,len(MHR),3,3),np.nan,np.float32)
     from .flow_hamer import enabled as hamer_enabled
     hand_boxes=np.empty((n,2,4),np.float32) if hamer_enabled(project) else None
     from .flow_hand_sampling import sample_indices,interpolate_hands
@@ -351,6 +354,8 @@ def _features(project, emit, low_memory, camera_intrinsics):
                     index = begin+offset
                     # SAM 3D Body's own MHR70 keypoints, metres in original OpenCV camera coordinates.
                     keypoints[index] = person['pred_keypoints_3d']+person['pred_cam_t']
+                    # Its MHR global joint rotations, in the same camera: MHR's frame has y and z flipped against it.
+                    rotations[index] = np.diag([1.,-1.,-1.])@np.asarray(person['pred_global_rots'])[list(MHR)]
                     if index >= min(n,placement_frames):continue
                     pelvis = keypoints[index][[9,10]].mean(0)
                     if np.isfinite(pelvis).all() and pelvis[2]>.05:anchors.append([index,*pelvis.tolist()])
@@ -373,7 +378,7 @@ def _features(project, emit, low_memory, camera_intrinsics):
     save_tensor(project/'flow_tokens.pt',tokens)
     target=project/'flow_sam_pose.npz';temporary=target.with_name(target.name+'.'+uuid.uuid4().hex+'.partial')
     try:
-        with temporary.open('wb') as stream:np.savez(stream,keypoints=keypoints,intrinsics=k)
+        with temporary.open('wb') as stream:np.savez(stream,keypoints=keypoints,rotations=rotations,intrinsics=k)
         os.replace(temporary,target)
     finally:temporary.unlink(missing_ok=True)
     atomic_json(project/'flow_placement.json',dict(camera_pelvis=anchors,intrinsics=k.tolist(),method='Constant X/Z placement from SAM MHR70 pelvis; native FlowHMR height and motion retained'))

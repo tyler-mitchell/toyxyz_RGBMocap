@@ -9,7 +9,7 @@ import numpy as np
 from .result_artifacts import file_stat
 from .storage import atomic_json
 
-VERSION=3
+VERSION=4
 
 
 def wv_rotation(rotation):
@@ -134,7 +134,7 @@ def ensure(project,generated=False,body=None):
     options=saved_options(project,state)
     if (options['sam_upper_body'] or options['sam_pelvis_height']) and (project/'flow_sam_pose.npz').is_file():
         from .flow_upper_body import follow_pelvis_height,follow_sam
-        with np.load(project/'flow_sam_pose.npz',allow_pickle=False) as data:keypoints=data['keypoints']
+        with np.load(project/'flow_sam_pose.npz',allow_pickle=False) as data:keypoints,rotations=data['keypoints'],data['rotations'] if 'rotations' in data.files else None
         face=None
         person=next((int(part[7:]) for part in project.parts if part.startswith('person_')),None)
         if options['face_head'] and (root/'face_capture.npz').is_file() and person is not None:
@@ -145,8 +145,8 @@ def ensure(project,generated=False,body=None):
                 face=np.diag([1.,-1.,-1.])@heads[ids.index(person),begin:end].astype(np.float64)
         if len(keypoints)==n and options['sam_pelvis_height']:
             placed['trans'][0]=torch.from_numpy(follow_pelvis_height(keypoints,placed['trans'][0].double().numpy(),fit['camera_rotation'])).to(placed['trans'].dtype)
-        if len(keypoints)==n and options['sam_upper_body']:
-            local=follow_sam(keypoints,rot6d_to_rotation_matrix(placed['rot6d'][0]).double().numpy(),body.parents.numpy(),fit['camera_rotation'],joints,
+        if len(keypoints)==n and rotations is not None and options['sam_upper_body']:
+            local=follow_sam(keypoints,rotations.astype(np.float64),rot6d_to_rotation_matrix(placed['rot6d'][0]).double().numpy(),body.parents.numpy(),fit['camera_rotation'],
                              face if face is not None and len(face)==n else None)
             placed['rot6d'][0]=rotation_matrix_to_rot6d(torch.from_numpy(local).to(placed['rot6d'].dtype))
     placed['root_rot6d']=placed['rot6d'][:,:,0];placed['body_rot6d']=placed['rot6d'][:,:,1:]
