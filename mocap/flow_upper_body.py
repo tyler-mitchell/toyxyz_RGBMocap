@@ -9,7 +9,7 @@ skeletons' definitions, so the take's posture stays FlowHMR's and only the frame
 SAM. The chest change is spread over the three spine joints, the head change over neck and head.
 """
 import numpy as np
-from scipy.ndimage import gaussian_filter1d
+from scipy.ndimage import gaussian_filter1d, median_filter
 from scipy.spatial.transform import Rotation
 
 SPINE = (3, 6, 9)  # SMPL-H spine1, spine2, spine3; spine3 carries the chest
@@ -101,6 +101,14 @@ def follow_sam(keypoints, local, parents, camera, offsets, face=None):
     local = _shrug(local, parents, offsets, chest, points, valid)
 
     tracked = np.isfinite(face).all((1, 2)) & valid if face is not None else np.zeros_like(valid)
+    if tracked.sum() >= 2:
+        # Past 60 deg from facing the camera the far side's landmarks are guessed; a fit more than 20 deg off the
+        # take's half-second median is a flip or another face, not a head turn (about 13 deg a frame at most).
+        fits = Rotation.from_matrix(np.where(tracked[:, None, None], face, np.eye(3)))
+        facing = np.degrees(np.arccos(np.clip(-np.where(tracked, face[:, 2, 2], -1.), -1, 1)))
+        steps = (fits[tracked][0].inv() * fits).as_rotvec()
+        median = median_filter(_fill(steps, tracked), size=(15, 1), mode='nearest')
+        tracked &= (facing < 60) & (np.degrees((Rotation.from_rotvec(median).inv() * Rotation.from_rotvec(steps)).magnitude()) < 20)
     if tracked.sum() >= 2:
         head, valid = np.where(tracked[:, None, None], face, np.eye(3)), tracked
     world = _globals(local, parents)
