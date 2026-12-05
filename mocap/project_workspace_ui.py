@@ -32,6 +32,7 @@ DEFAULT_SETTINGS = {
         'hamer': ('flow_hamer', None),
         'sam_upper_body': ('flow_sam_upper_body', None),
         'face_head': ('flow_face_head', None),
+        'sam_bounce': ('flow_sam_bounce', None),
         'refine_camera_rotation': ('flowhmr_background', None),
     }),
     'exmr_options': ('ExMR', {
@@ -120,7 +121,8 @@ class ModelWorkspace:
                     fast_sam=self.fast_sam.isChecked(),
                     sam_batch4=self.flow_batch4.isChecked(), sam_gpu_crop=self.flow_gpu_crop.isChecked(),
                     sam_hand_stride4=self.flow_hand_stride4.isChecked(),hamer=self.flow_hamer.isChecked(),
-                    sam_upper_body=self.flow_sam_upper_body.isChecked(),face_head=self.flow_face_head.isChecked())
+                    sam_upper_body=self.flow_sam_upper_body.isChecked(),face_head=self.flow_face_head.isChecked(),
+                    sam_bounce=self.flow_sam_bounce.isChecked())
 
     def workspace_settings(self):
         return dict(result=self.active_result,correction=self.selected_correction_options(),

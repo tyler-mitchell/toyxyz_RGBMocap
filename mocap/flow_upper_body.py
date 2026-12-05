@@ -71,20 +71,40 @@ def _shrug(local, parents, offsets, chest, points, valid):
     return local
 
 
-def follow_sam(keypoints, local, parents, camera, offsets, face=None):
-    """keypoints (n, 70, 3) SAM camera points; local (n, 52, 3, 3) SMPL-H rotations; camera (n, 3, 3) world to camera;
-    offsets (52, 3) the shaped rest joints; face (n, 3, 3) optional head rotations in the same camera, NaN untracked:
-    the face track's fit to MediaPipe's canonical face, which sees the head more directly than SAM's ears."""
+def _seen(keypoints):
+    """The frames whose SAM keypoints describe this person, and the keypoints with NaN zeroed."""
     valid = np.isfinite(keypoints[:, USED]).all((1, 2))
-    if valid.sum() < 2:
-        return local
     points = np.nan_to_num(keypoints)
+    if valid.sum() < 2:
+        return valid, points
     # A frame whose torso, shoulder or ear span leaves a quarter of the take's median is a misdetection
     # (another person's box, a half-visible body), not motion: keep FlowHMR's pose there.
     spans = np.linalg.norm(np.stack((points[:, 69] - (points[:, 9] + points[:, 10]) / 2,
                                      points[:, 68] - points[:, 67], points[:, 4] - points[:, 3]), 1), axis=-1)
     ratio = spans / np.median(spans[valid], axis=0)
-    valid &= ((ratio > .75) & (ratio < 4 / 3)).all(1)
+    return valid & ((ratio > .75) & (ratio < 4 / 3)).all(1), points
+
+
+def follow_bounce(keypoints, trans, camera, trend=15):
+    """trans (n, 3) the root's world translation; camera (n, 3, 3) world to camera. FlowHMR's prior also flattens the
+    body's bounce (the rise and dip of a groove); SAM's pelvis of every frame still shows it. The pelvis height's motion
+    faster than a `trend`-frame Gaussian (half a second at 30 fps) is taken from SAM's pelvis, seen in the world through
+    the camera; slower height changes (stepping up, sitting) and the horizontal path stay FlowHMR's."""
+    valid, points = _seen(keypoints)
+    if valid.sum() < 2:
+        return trans
+    seen = _fill(np.einsum('tji,tj->ti', camera, (points[:, 9] + points[:, 10]) / 2)[:, 1:2], valid)[:, 0]
+    trans = trans.copy()
+    own = trans[:, 1] - gaussian_filter1d(trans[:, 1], trend)
+    trans[:, 1] += gaussian_filter1d(seen - gaussian_filter1d(seen, trend), 1) - own
+    return trans
+
+
+def follow_sam(keypoints, local, parents, camera, offsets, face=None):
+    """keypoints (n, 70, 3) SAM camera points; local (n, 52, 3, 3) SMPL-H rotations; camera (n, 3, 3) world to camera;
+    offsets (52, 3) the shaped rest joints; face (n, 3, 3) optional head rotations in the same camera, NaN untracked:
+    the face track's fit to MediaPipe's canonical face, which sees the head more directly than SAM's ears."""
+    valid, points = _seen(keypoints)
     if valid.sum() < 2:
         return local
     ears, neck = (points[:, 3] + points[:, 4]) / 2, points[:, 69]

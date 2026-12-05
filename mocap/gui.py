@@ -793,6 +793,7 @@ class MainWindow(FirstPersonWorkspace,PreviewExportWorkspace,GemXWorkspace,Promp
         self.flow_hand_stride4.setEnabled(not self.busy and not self.flow_hamer.isChecked())
         self.flow_hamer.setEnabled(not self.busy)
         self.flow_sam_upper_body.setEnabled(not self.busy)
+        self.flow_sam_bounce.setEnabled(not self.busy)
         self.flow_face_head.setEnabled(not self.busy and self.flow_sam_upper_body.isChecked())
         self.flow_acceleration.setVisible(self.fast_sam.isChecked())
         self.flow_acceleration.setEnabled(not self.busy)
@@ -1131,6 +1132,7 @@ class MainWindow(FirstPersonWorkspace,PreviewExportWorkspace,GemXWorkspace,Promp
         self.flow_hamer.setChecked(flow['hamer'])
         self.flow_sam_upper_body.setChecked(flow['sam_upper_body'])
         self.flow_face_head.setChecked(flow['face_head'])
+        self.flow_sam_bounce.setChecked(flow['sam_bounce'])
         from .exmr_options import saved as saved_exmr
         exmr=saved_exmr(project,manifest)
         self.exmr_camera.setCurrentIndex(self.exmr_camera.findData(exmr['static_camera']))

@@ -56,13 +56,14 @@ def context(project,generated=False):
     inputs={name:file_stat(project/name) for name in ('flow_prediction.pt','flow_placement.json','flow_camera.npz','tracking.npz')}
     from .flow_sam import saved_options
     options=saved_options(project,state)
-    if options['sam_upper_body'] and (project/'flow_sam_pose.npz').is_file():inputs['flow_sam_pose.npz']=file_stat(project/'flow_sam_pose.npz')
+    if (options['sam_upper_body'] or options['sam_bounce']) and (project/'flow_sam_pose.npz').is_file():inputs['flow_sam_pose.npz']=file_stat(project/'flow_sam_pose.npz')
     if options['sam_upper_body'] and options['face_head'] and (root/'face_capture.npz').is_file():inputs['face_capture.npz']=file_stat(root/'face_capture.npz')
     from .flow_hamer import prediction_name
     selected=prediction_name(project,generated=generated)
     if selected!='flow_prediction.pt':inputs[selected]=file_stat(project/selected)
     inputs['scene_camera']=file_stat(root/'flow_camera.npz')
     return dict(version=VERSION,inputs=inputs,frames=state['frames'],take=state.get('person_frames'),
+                corrections=[options[key] for key in ('sam_upper_body','face_head','sam_bounce')],
                 model=(file_stat(BY_KEY['smplh'].path) if BY_KEY['smplh'].path.exists() else json.loads((project/'flow_world.json').read_text(encoding='utf-8'))['context']['model']))
 
 
@@ -131,8 +132,8 @@ def ensure(project,generated=False,body=None):
     placed['trans'][0]=(raw['trans'][0]+torch.from_numpy(rest))@q.T-torch.from_numpy(rest)+offset
     from .flow_sam import saved_options
     options=saved_options(project,state)
-    if options['sam_upper_body'] and (project/'flow_sam_pose.npz').is_file():
-        from .flow_upper_body import follow_sam
+    if (options['sam_upper_body'] or options['sam_bounce']) and (project/'flow_sam_pose.npz').is_file():
+        from .flow_upper_body import follow_bounce,follow_sam
         with np.load(project/'flow_sam_pose.npz',allow_pickle=False) as data:keypoints=data['keypoints']
         face=None
         person=next((int(part[7:]) for part in project.parts if part.startswith('person_')),None)
@@ -142,7 +143,9 @@ def ensure(project,generated=False,body=None):
                 begin,end=state.get('person_frames') or (0,n)
                 # Row-vector fits in upstream's (1,-1,-1)-flipped camera; as column rotations in the OpenCV camera: C @ M.
                 face=np.diag([1.,-1.,-1.])@heads[ids.index(person),begin:end].astype(np.float64)
-        if len(keypoints)==n:
+        if len(keypoints)==n and options['sam_bounce']:
+            placed['trans'][0]=torch.from_numpy(follow_bounce(keypoints,placed['trans'][0].double().numpy(),fit['camera_rotation'])).to(placed['trans'].dtype)
+        if len(keypoints)==n and options['sam_upper_body']:
             local=follow_sam(keypoints,rot6d_to_rotation_matrix(placed['rot6d'][0]).double().numpy(),body.parents.numpy(),fit['camera_rotation'],joints,
                              face if face is not None and len(face)==n else None)
             placed['rot6d'][0]=rotation_matrix_to_rot6d(torch.from_numpy(local).to(placed['rot6d'].dtype))

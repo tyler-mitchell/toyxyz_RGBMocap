@@ -172,7 +172,7 @@ def stage_settings(args, state, corrected):
     defaults = saved('default_settings')
     defaults = defaults if isinstance(defaults, dict) else {}
     model = args.model
-    if model != 'flowhmr' and any(getattr(args, name, None) is not None for name in ('fast_sam','hand_stride4','hamer','sam_upper_body','face_head','camera_interval')):
+    if model != 'flowhmr' and any(getattr(args, name, None) is not None for name in ('fast_sam','hand_stride4','hamer','sam_upper_body','face_head','sam_bounce','camera_interval')):
         raise ValueError('Those camera sampling or hand settings apply to FlowHMR.')
     if model != 'flowhmr' and args.vggt_opt is not None:
         raise ValueError('--vggt-opt applies to FlowHMR and MAMMA.')
@@ -199,7 +199,7 @@ def stage_settings(args, state, corrected):
     if model == 'flowhmr':
         from .vggt_camera_opt import DEFAULT_ENABLED
         flow = dict(camera_interval=0, fast_sam=True, sam_batch4=True, sam_gpu_crop=True,
-                    sam_hand_stride4=True, hamer=False, sam_upper_body=True, face_head=True, vggt_opt=DEFAULT_ENABLED)
+                    sam_hand_stride4=True, hamer=False, sam_upper_body=True, face_head=True, sam_bounce=True, vggt_opt=DEFAULT_ENABLED)
         for values in (defaults.get('flow_options', {}), state.get('flow_options', {})):
             flow.update({key: value for key, value in values.items() if key in flow and type(value) is type(flow[key])})
         if args.camera is not None:
@@ -208,7 +208,7 @@ def stage_settings(args, state, corrected):
             flow['camera_interval'] = args.camera_interval
         if args.hand_stride4 is not None:
             flow['sam_hand_stride4'] = args.hand_stride4
-        for key in ('fast_sam', 'hamer', 'sam_upper_body', 'face_head', 'vggt_opt'):
+        for key in ('fast_sam', 'hamer', 'sam_upper_body', 'face_head', 'sam_bounce', 'vggt_opt'):
             if getattr(args,key,None) is not None:
                 flow[key] = getattr(args,key)
     return MOTION_TOOLS[model].stages(correction=corrected), result_kind(correction=corrected), flow
