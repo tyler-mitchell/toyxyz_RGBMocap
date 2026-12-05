@@ -113,8 +113,7 @@ def ensure(project,generated=False,body=None):
     from .flow_hamer import prediction_name
     raw=load_tensor(project/prediction_name(project,generated=generated));validate_motion(raw,n)
     body=body if body is not None else SMPLSkeleton(model_path=str(BY_KEY['smplh'].path))
-    with torch.inference_mode():joints=body.compute_j_shaped(raw['shapes'].reshape(1,16))[0].numpy()
-    rest=joints[0]
+    with torch.inference_mode():rest=body.compute_j_shaped(raw['shapes'].reshape(1,16))[0,0].numpy()
     pelvis=raw['trans'][0].numpy()+rest
     anchors=json.loads((project/'flow_placement.json').read_text(encoding='utf-8'))
     k=np.asarray(anchors['intrinsics'],float)
@@ -130,7 +129,7 @@ def ensure(project,generated=False,body=None):
         from .flow_upper_body import follow_sam
         with np.load(project/'flow_sam_pose.npz',allow_pickle=False) as data:keypoints=data['keypoints']
         if len(keypoints)==n:
-            local=follow_sam(keypoints,rot6d_to_rotation_matrix(placed['rot6d'][0]).double().numpy(),body.parents.numpy(),fit['camera_rotation'],joints)
+            local=follow_sam(keypoints,rot6d_to_rotation_matrix(placed['rot6d'][0]).double().numpy(),body.parents.numpy(),fit['camera_rotation'])
             placed['rot6d'][0]=rotation_matrix_to_rot6d(torch.from_numpy(local).to(placed['rot6d'].dtype))
     placed['root_rot6d']=placed['rot6d'][:,:,0];placed['body_rot6d']=placed['rot6d'][:,:,1:]
     # Upstream debug fields are in take WV, not the committed scene WV.
