@@ -77,7 +77,7 @@ def reconstruction_result(args, project, **result):
     return dict(project=str(project), model=args.model, **result)
 
 
-def requested_workspace(path, video, model):
+def requested_workspace(path, video, model, fps_mode='default'):
     """Validate the source before prepare can reuse a cached working clip."""
     if path is None:
         from .video import probe
@@ -97,7 +97,7 @@ def requested_workspace(path, video, model):
     record = workspace.read(root)
     original = Path(record['source']['path']).resolve()
     managed = workspace.media_path(root, record).resolve()
-    path = workspace.model_project(root, model, record, fps_mode='default')
+    path = workspace.model_project(root, model, record, fps_mode=fps_mode)
     settings = manifest(path) if (path / 'project.json').is_file() else {}
     scene = root_for(path, settings) if settings else path
     scene_state = manifest(scene) if scene != path else settings
@@ -274,11 +274,14 @@ def reconstruct(args, report):
         raise ValueError('--tracker requires --find-person.')
     if args.person and not args.find_person:
         raise ValueError('--person requires --find-person.')
+    if args.fps_mode == 'original':
+        from .motion_fps import SUPPORTED, original_unavailable
+        if args.model not in SUPPORTED:raise ValueError(original_unavailable(args.model, 30))
     if args.person and any(person < 1 for person in args.person):
         raise ValueError('Person IDs start at 1.')
-    workspace_path, settings, offset = requested_workspace(args.project, video, args.model)
+    workspace_path, settings, offset = requested_workspace(args.project, video, args.model, args.fps_mode)
     if workspace_path is not None and settings and not args.find_person:
-        active = workspace.model_project(workspace_path, args.model, fps_mode='default')
+        active = workspace.model_project(workspace_path, args.model, fps_mode=args.fps_mode)
         if (root_for(active) / 'people.json').is_file():
             raise ValueError('This workspace uses found people. Include --find-person to reconstruct them.')
         if not preferences(active)['checked']:
@@ -334,7 +337,8 @@ def reconstruct(args, report):
     env = environment(compute, exmr, flow)
     jobs = video_jobs(video, first, last, args.model, discovery or stages,
                      result=None if discovery else kind, correction=correction,
-                     workspace=workspace_path, interpolation=interpolation, people_options=people_options)
+                     workspace=workspace_path, interpolation=interpolation, people_options=people_options,
+                     fps_mode=args.fps_mode)
     project = run_jobs(jobs, None, env, report)
     if not discovery:
         return reconstruction_result(args, project, result=kind)
