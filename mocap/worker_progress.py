@@ -37,6 +37,9 @@ def main():
     if stage=='stream_reference':
         from .stream_reference import main as reference_main
         return reference_main(emit)
+    if stage=='object_fbx':
+        from .object_fbx import main as object_main
+        return object_main(emit)
     if stage=='camera_background':
         from .camera_background_worker import main as camera_main
         return camera_main()
@@ -46,6 +49,9 @@ def main():
     if stage in ('copy_bvh','save_fbx'):
         from .source_export_worker import main as save_main
         return save_main(emit)
+    if stage=='flow_prompthmr_gravity':
+        from .prompthmr_gravity_worker import main as gravity_main
+        return gravity_main(emit)
     if stage=='flow_mamma_gravity':
         from .mamma_gravity_worker import main as gravity_main
         return gravity_main()

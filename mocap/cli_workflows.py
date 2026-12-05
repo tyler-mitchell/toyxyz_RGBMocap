@@ -97,7 +97,7 @@ def requested_workspace(path, video, model):
     record = workspace.read(root)
     original = Path(record['source']['path']).resolve()
     managed = workspace.media_path(root, record).resolve()
-    path = workspace.model_project(root, model, record)
+    path = workspace.model_project(root, model, record, fps_mode='default')
     settings = manifest(path) if (path / 'project.json').is_file() else {}
     scene = root_for(path, settings) if settings else path
     scene_state = manifest(scene) if scene != path else settings
@@ -143,9 +143,9 @@ def chosen_settings(args, state=None, base_correction=None):
     for key, choices in [('preset', PRESETS), ('mode', MODES)]:
         if fallback.get(key) in choices:
             correction[key] = fallback[key]
-    correction.update({key: fallback[key] for key in ('foot_lock', 'hand_lock') if type(fallback.get(key)) is bool})
+    correction.update({key: fallback[key] for key in ('foot_lock', 'hand_lock', 'body_contact', 'hand_floor_guard', 'knee_pin', 'stay_in_place') if type(fallback.get(key)) is bool})
     correction.update(state.get('correction', {}) if base_correction is None else base_correction)
-    for key in ('preset', 'mode', 'foot_lock', 'hand_lock', 'pelvis_offset'):
+    for key in ('preset', 'mode', 'foot_lock', 'hand_lock', 'body_contact', 'hand_floor_guard', 'knee_pin', 'stay_in_place', 'pelvis_offset'):
         if getattr(args, key, None) is not None:
             correction[key] = getattr(args, key)
     if args.floor is not None:
@@ -180,6 +180,8 @@ def stage_settings(args, state, corrected):
         raise ValueError('HTD, FootMR and HandFlow apply to GVHMR.')
     if model != 'exmr' and args.smoothing is not None:
         raise ValueError('--smoothing applies to ExMR.')
+    if getattr(args, 'gemx_smoothing', None) is not None:
+        raise ValueError('--gemx-smoothing applies to GEM-X.')
     if model == 'gvhmr':
         if args.camera == 'moving':
             raise ValueError('The GVHMR workflow uses a fixed camera. Use --camera static.')
@@ -255,6 +257,8 @@ def reconstruct(args, report):
     from .offline_jobs import DEDICATED, reconstruct as reconstruct_dedicated
 
     check_camera_refinement(args)
+    if getattr(args, 'gravity', None) is not None and args.model != 'prompthmr':
+        raise ValueError('--gravity applies to PromptHMR.')
     video = args.video.resolve(strict=True)
     if args.model in DEDICATED:
         if args.find_only:
@@ -274,7 +278,7 @@ def reconstruct(args, report):
         raise ValueError('Person IDs start at 1.')
     workspace_path, settings, offset = requested_workspace(args.project, video, args.model)
     if workspace_path is not None and settings and not args.find_person:
-        active = workspace.model_project(workspace_path, args.model)
+        active = workspace.model_project(workspace_path, args.model, fps_mode='default')
         if (root_for(active) / 'people.json').is_file():
             raise ValueError('This workspace uses found people. Include --find-person to reconstruct them.')
         if not preferences(active)['checked']:

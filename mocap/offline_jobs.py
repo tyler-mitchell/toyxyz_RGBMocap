@@ -51,8 +51,9 @@ def request_for(args, video):
         raise ValueError('--interaction applies to PromptHMR.')
     if model == 'gemx' and (args.people is not None or args.camera not in (None, 'static')):
         raise ValueError('GEM-X uses a single actor and fixed camera.')
+    if model != 'gemx' and getattr(args, 'gemx_smoothing', None) is not None:
+        raise ValueError('--gemx-smoothing applies to GEM-X.')
 
-    info = probe(video)
     state = {}
     previous = {}
     if model == 'mamma':
@@ -64,7 +65,7 @@ def request_for(args, video):
         paths = video_paths([video, *args.camera_video])
         if len(paths) < 2:
             raise ValueError('MAMMA requires at least two synchronized camera videos.')
-        entries = [dict(id=p.stem, path=str(p), metadata=info if p == video else probe(p)) for p in paths]
+        entries = [dict(id=p.stem, path=str(p), metadata=probe(p,include_seek_offset=True)) for p in paths]
         root = project_directory(args.project) if args.project is not None else camera_root(entries)
         if (root / 'project.json').is_file():
             from .mamma_inputs import resolved_entries
@@ -95,6 +96,7 @@ def request_for(args, video):
         duration = common_media(entries)['duration']
         fps_values = [e['metadata']['fps'] for e in entries]
     else:
+        info = probe(video)
         root, state, offset = requested_workspace(args.project if args.project is not None else single_root(video, info),
                                                   video, model)
         if offset:
@@ -107,12 +109,24 @@ def request_for(args, video):
             from .prompthmr_pipeline import options
             from .local_choices import saved
             defaults = saved('default_settings') or {}
-            values = {**defaults.get('prompthmr_options', {}), **state.get('prompthmr_options', {})}
-            for key in ('people', 'interaction', 'camera'):
-                v = getattr(args, key)
+            values = options(state.get('prompthmr_options', defaults.get('prompthmr_options', {})))
+            for key in ('people', 'interaction', 'camera', 'gravity'):
+                v = getattr(args, key, None)
                 if v is not None:
                     values[key] = v
             source['options'] = options(values)
+        elif model == 'gemx':
+            from .gemx_options import options
+            from .local_choices import saved
+            defaults = saved('default_settings') or {}
+            values = state.get('gemx_options', defaults.get('gemx_options', {}))
+            try:
+                values = options(values)
+            except ValueError:
+                values = options()
+            if getattr(args, 'gemx_smoothing', None) is not None:
+                values['smoothing'] = args.gemx_smoothing
+            source['gemx_options'] = values
     first = 0.0 if args.start is None else args.start
     last = duration if args.end is None else args.end
     if (not math.isfinite(first) or not math.isfinite(last) or not 0 <= first < last <= duration + 1e-6
@@ -125,14 +139,18 @@ def request_for(args, video):
     rife = args.rife if args.rife is not None else bool(state.get('interpolation'))
     interpolation = next((value for fps in fps_values if (value := recipe(rife, fps))), '')
     required = [f'{model}_assets']
-    if model == 'prompthmr' and source['options'].get('camera') == 'moving':
-        required.append('prompthmr_camera_assets')
     if interpolation:
         from .models import BY_KEY, ready
         interpolation_missing = [] if ready(BY_KEY['rife49']) else [BY_KEY['rife49'].name]
     else:
         interpolation_missing = []
-    absent = missing_models(required) + interpolation_missing
+    if model == 'prompthmr':
+        from .models import BY_KEY, ready
+        from .prompthmr_models import required_keys
+        absent = [BY_KEY[key].name for key in required_keys(source['options']) if not ready(BY_KEY[key])]
+    else:
+        absent = missing_models(required)
+    absent += interpolation_missing
     if model == 'mamma' and source['options']['calibration']:
         from .models import BY_KEY
         absent = [name for name in absent if name not in {BY_KEY[key].name for key in ('flow_vggt', 'pear_geocalib')}]
@@ -154,6 +172,9 @@ def verify_runtime(model, request):
         if request['options'].get('camera') == 'moving':
             from .prompthmr_camera_runtime import configuration as camera_configuration
             camera_configuration()
+        if request['options'].get('gravity') == 'geocalib':
+            from .camera_alignment_support import configuration as gravity_configuration
+            gravity_configuration()
     configuration()
 
 
@@ -166,6 +187,8 @@ def reconstruct(args, video, report):
     request, corrected, missing, exmr, compute = request_for(args, video)
     plan = dict(model=model, project=request['root'], stages=MOTION_TOOLS[model].stages(),
                 result='corrected_initial' if corrected else 'initial')
+    if model == 'gemx':
+        plan['gemx_options'] = request['gemx_options']
     if args.dry_run:
         return {**plan, 'dry_run': True, 'missing_models': missing,
                 'range_seconds': [request['start'], request['end']]}

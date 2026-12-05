@@ -6,7 +6,7 @@ from pathlib import Path
 import stat
 from uuid import uuid4
 
-from .models import BY_KEY, MODELS_LIST, STAGE_REQUIREMENTS, ready
+from .models import BY_KEY, MODELS_LIST, MOSE3_KEYS, STAGE_REQUIREMENTS, ready
 from .motion_tools import MOTION_TOOLS
 from .paths import HOME, MODELS, ROOT, UPSTREAM
 from .storage import atomic_json
@@ -25,11 +25,14 @@ def workflow_catalog():
             stages = (*stages, 'people', 'sam31_people')
         if key == 'prompthmr':
             stages = (*stages, 'prompthmr_camera_assets')
+            from .prompthmr_models import GEO_CALIB_KEY
         keys = {model for stage in stages for model in STAGE_REQUIREMENTS.get(stage, ())}
+        if key == 'prompthmr':
+            keys.add(GEO_CALIB_KEY)
         if key == 'vidihand2':
             keys.update(STAGE_REQUIREMENTS['flow_camera'])
         if key == 'flowhmr':
-            keys.update(('flow_metadata', *MODEL_KEYS))
+            keys.update(('flow_metadata', *MODEL_KEYS, *MOSE3_KEYS))
         if key != 'vidihand2':
             from .rife_video import MODEL_KEY
             keys.add(MODEL_KEY)

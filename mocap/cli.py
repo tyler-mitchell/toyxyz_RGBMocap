@@ -23,7 +23,7 @@ def correction_flags(parser):
     floor.add_argument('--floor', type=float, help='Manual floor in metres.')
     floor.add_argument('--auto-floor', action='store_true')
     parser.add_argument('--pelvis-offset', type=float)
-    for option in ('--foot-lock', '--hand-lock'):
+    for option in ('--foot-lock', '--hand-lock', '--body-contact', '--hand-floor-guard', '--knee-pin', '--stay-in-place'):
         parser.add_argument(option, action=argparse.BooleanOptionalAction)
     parser.add_argument('--compute', choices=('auto', 'low_memory'))
 
@@ -46,7 +46,9 @@ def parser():
     rec.add_argument('--start', type=float)
     rec.add_argument('--end', type=float)
     rec.add_argument('--camera', choices=('static', 'moving'))
+    rec.add_argument('--gravity', choices=('spec', 'geocalib'), help='PromptHMR world vertical estimator.')
     rec.add_argument('--smoothing', action=argparse.BooleanOptionalAction)
+    rec.add_argument('--gemx-smoothing', choices=('off', 'weak', 'normal', 'strong'), help='GEM-X body motion smoothing.')
     rec.add_argument('--correction', action=argparse.BooleanOptionalAction)
     rec.add_argument('--rife', action=argparse.BooleanOptionalAction)
     rec.add_argument('--find-person', action='store_true', help='Run the Default person tracker and use its checked people.')

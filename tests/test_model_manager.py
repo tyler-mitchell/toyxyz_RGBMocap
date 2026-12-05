@@ -44,9 +44,45 @@ class InstalledModelTests(unittest.TestCase):
         self.assertIn('vidihand2', users['mano_right'])
         self.assertEqual(catalog['vidihand2'], {
             'vidihand2_vdm', 'vidihand2_projector', 'mano_right', 'flow_vggt'})
-        self.assertEqual(users['pear_geocalib'], ('mamma',))
+        self.assertEqual(users['pear_geocalib'], ('mamma', 'prompthmr'))
         self.assertTrue({'pear', 'pear_geometry', 'pear_yolo'}.isdisjoint(users))
         self.assertEqual(set(users['sam31_people']), {'flowhmr', 'exmr', 'gvhmr'})
+        self.assertEqual(users['mose3'], ('flowhmr',))
+        self.assertEqual(users['mose3_config'], ('flowhmr',))
+        self.assertTrue(all(set(models.MOSE3_KEYS).isdisjoint(required)
+                            for required in models.STAGE_REQUIREMENTS.values()))
+
+    def test_mose3_download_pairs_config_and_verifies_existing_weights_in_place(self):
+        from dataclasses import replace
+        from hashlib import sha256
+
+        content = dict(mose3=b'example safetensors', mose3_config=b'{"example":"config"}')
+        fixtures = {key: replace(models.BY_KEY[key], minimum_bytes=len(value),
+                                 expected_sha256=sha256(value).hexdigest())
+                    for key, value in content.items()}
+        weights = fixtures['mose3'].path
+        weights.parent.mkdir(parents=True)
+        weights.write_bytes(content['mose3'])
+        stamp = (weights.stat().st_ino, weights.stat().st_mtime_ns)
+        calls = []
+
+        def receive(model, part, progress):
+            calls.append(model.key)
+            part.write_bytes(content[model.key])
+            return model.download_url, model.expected_sha256
+
+        with patch.dict(models.BY_KEY, fixtures), patch.object(models, '_receive_model', side_effect=receive):
+            self.assertFalse(models.ready(fixtures['mose3']))
+            self.assertEqual(models.download('mose3'), weights)
+            self.assertEqual(calls, ['mose3_config'])
+            self.assertEqual(stamp, (weights.stat().st_ino, weights.stat().st_mtime_ns))
+            self.assertTrue(all(models.ready(model) for model in fixtures.values()))
+            models.import_model_file('mose3', weights)
+            self.assertEqual(stamp, (weights.stat().st_ino, weights.stat().st_mtime_ns))
+            weights.write_bytes(b'wrong weights' * 3)
+            with self.assertRaises(ValueError):
+                models.import_model_file('mose3', weights)
+            self.assertFalse(models.ready(fixtures['mose3']))
 
     def test_vidihand2_official_checkpoints_require_verified_import(self):
         from dataclasses import replace
@@ -178,6 +214,88 @@ class InstalledModelTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'stored externally'):
             manager.removal_plan(self.keys)
         self.assertEqual(self.external.read_bytes(), b'Keep the original')
+
+
+class PromptHMRCamCalibDownloadTests(unittest.TestCase):
+    def setUp(self):
+        from dataclasses import replace
+        from hashlib import sha256
+        from mocap import paths
+        from mocap.prompthmr_models import CAMCALIB_KEY
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.key = CAMCALIB_KEY
+        self.payload = b'verified SPEC camera calibration'
+        self.model = replace(models.BY_KEY[self.key], minimum_bytes=len(self.payload),
+                             expected_sha256=sha256(self.payload).hexdigest())
+        for target in (patch.object(models, 'MODELS', self.root / 'models'),
+                       patch.object(paths, 'HOME', self.root),
+                       patch.dict(models.BY_KEY, {self.key: self.model})):
+            target.start()
+            self.addCleanup(target.stop)
+        self.archive = self.root / 'spec-github-data.zip'
+
+    def write_zip(self, payload):
+        from zipfile import ZipFile
+        from mocap.prompthmr_models import SPEC_ARCHIVE_ENTRY
+
+        with ZipFile(self.archive, 'w') as data:
+            data.writestr(SPEC_ARCHIVE_ENTRY, payload)
+            data.writestr('data/spec/other.ckpt', b'unrelated archive entry')
+
+    def test_prefers_the_existing_prompt_hmr_download(self):
+        def primary(*, output, **kwargs):
+            self.assertEqual(kwargs['id'], self.model.drive_id)
+            Path(output).write_bytes(self.payload)
+            return output
+
+        with (patch('gdown.download', side_effect=primary) as drive,
+              patch('tools.pinned_download.download') as fallback):
+            self.assertEqual(models.download(self.key), self.model.path)
+            self.assertTrue(models.ready(self.model))
+            models.download(self.key)
+            drive.assert_called_once()
+            fallback.assert_not_called()
+
+    def test_falls_back_to_the_official_spec_zip(self):
+        from gdown.exceptions import FileURLRetrievalError
+        from mocap.prompthmr_models import SPEC_ARCHIVE
+
+        self.write_zip(self.payload)
+        with (patch('gdown.download', side_effect=FileURLRetrievalError('Drive access denied')) as drive,
+              patch('tools.pinned_download.download', return_value=self.archive) as fallback):
+            self.assertEqual(models.download(self.key), self.model.path)
+        drive.assert_called_once()
+        self.assertEqual(fallback.call_args.args[2], SPEC_ARCHIVE)
+        self.assertEqual(self.model.path.read_bytes(), self.payload)
+        self.assertTrue(models.ready(self.model))
+        self.assertFalse(self.archive.exists())
+        import json
+        receipt = json.loads(manager.receipt_path(self.model).read_text(encoding='utf-8'))
+        self.assertEqual(receipt['source'], SPEC_ARCHIVE['url'])
+        self.assertCountEqual(list(self.model.path.parent.iterdir()),
+                              [self.model.path, manager.receipt_path(self.model)])
+
+    def test_rejects_invalid_zip_without_replacing_existing_data(self):
+        self.write_zip(b'!' * len(self.payload))
+        self.model.path.parent.mkdir(parents=True)
+        self.model.path.write_bytes(b'Previously saved model')
+        with (patch('gdown.download', return_value=None),
+              patch('tools.pinned_download.download', return_value=self.archive),
+              self.assertRaisesRegex(ValueError, 'checkpoint checksum')):
+            models.download(self.key)
+        self.assertEqual(self.model.path.read_bytes(), b'Previously saved model')
+        self.assertFalse(manager.receipt_path(self.model).exists())
+
+    def test_manual_help_lists_both_downloads_and_the_zip_member(self):
+        from mocap.prompthmr_models import SPEC_ARCHIVE_ENTRY, SPEC_ARCHIVE_PAGE
+
+        help_text = models.manual_instructions_html(self.key)
+        self.assertIn(models.manual_download_page(self.key), help_text)
+        self.assertIn(SPEC_ARCHIVE_PAGE, help_text)
+        self.assertIn(SPEC_ARCHIVE_ENTRY, help_text)
 
 
 if __name__ == '__main__':

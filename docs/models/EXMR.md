@@ -51,6 +51,11 @@ while its runtime and other weights stay separate. See [model download and reuse
 Camera and smoothing changes take effect on **Reconstruct 3D**, not on
 **Apply Correction**. Existing projects retain saved settings.
 
+After reconstruction, use **Adjust Camera** under **Camera** to fix a consistent
+tilt or height error. In a **Find person** scene, the camera and all reconstructed
+people move together. See the
+[manual camera controls and screenshot](../USER_GUIDE.md#adjust-the-camera-and-motion-together).
+
 ## Capture and export
 
 1. Select ExMR and use **File > Open Video**. Trim the **Video** track as needed.
@@ -64,8 +69,10 @@ Camera and smoothing changes take effect on **Reconstruct 3D**, not on
 5. Use **File > Export...** (FBX, BVH or Blender) for the displayed applied source motion, or
    [import and retarget a character](../USER_GUIDE.md#character-retargeting).
 
-Processing uses a 30 fps working clip and preserves the source video. Saved
-results are under the project's `exmr/` folder. Switching models loads that
+The default working clip runs at 30 fps. Select [Original FPS](../USER_GUIDE.md#motion-fps)
+to use a constant source rate up to 120 fps. SimpleVO samples rotation every
+eight working frames and interpolates the rest. Saved results are under the
+project's `exmr/` folder. Switching models loads that
 model's own available results; it does not convert one model's inference into
 another's. **Save Project As** copies saved work to the selected location.
 

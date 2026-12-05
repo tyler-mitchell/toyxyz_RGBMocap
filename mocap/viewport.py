@@ -12,8 +12,9 @@ from PySide6.QtCore import Qt, QPointF, QRectF, QLineF, Signal, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF, QRadialGradient, QSurfaceFormat
 from PySide6.QtWidgets import QWidget
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
+from .body_contact_overlay import active_points
 from .preview_data import mapped_array, motion_summary, close_array
-from .foot_contacts import FOOT_COLORS
+from .foot_contacts import BODY_COLORS, FOOT_COLORS
 from .footlock_editor import CONTACT_COLORS
 from .theme import theme_color, ui_px
 
@@ -28,6 +29,10 @@ class MotionView(ViewportBase):
 
     def __init__(self):
         super().__init__()
+        self.camera_edit=None
+        self.object_edit = self.object_workspace = None
+        self.object_contacts_selected = False
+        self.object_renderers = {}
         if OPENGL_VIEW:
             fmt = QSurfaceFormat()
             fmt.setVersion(4,3)
@@ -88,6 +93,8 @@ class MotionView(ViewportBase):
         self.correction_floor_enabled = True
         self.show_trajectory = True
         self.show_foot_locks = True
+        self.body_contacts = None
+        self.show_body_contact_labels = False
         self.show_names = True
         self.show_cameras=False;self.camera_records=[];self.camera_message='';self.camera_translation_scale=0.
         self.actor_name = 'Person 1'
@@ -144,8 +151,9 @@ class MotionView(ViewportBase):
         close_array(old_rotations)
 
     def set_motion(self, joints, summary=None, path=None, rotations=None, mesh_frames=None, mesh_asset=None,
-                   *,first_person_hands=None,first_person_bones=None,first_person_head=None,
+                   *,body_contacts=None,first_person_hands=None,first_person_bones=None,first_person_head=None,
                    first_person_mano=None,first_person_arms=None):
+        self.body_contacts = body_contacts if joints is not None else None
         if self.mesh_frames is not mesh_frames or self.mesh_asset is not mesh_asset:
             self.mesh_error=None
         self.mesh_binding=None
@@ -250,10 +258,11 @@ class MotionView(ViewportBase):
             for take,frame in actors:
                 if take.target_asset is None or 'bones' not in take.target_asset or 'rig' not in take.arrays:
                     missing=True;continue
-                entries.append(((take.ident,str(take.project)),take.target_asset['bones'],take.arrays['rig'][frame],frame,take.transform))
+                entries.append(((take.ident,str(take.project)),take.target_asset['bones'],take.arrays['rig'][frame],frame,self.scene_draw_transform(take)))
         elif self.joints is not None:
             if self.target_asset is not None and 'bones' in self.target_asset and self.target_frames is not None:
-                entries.append(('single',self.target_asset['bones'],self.target_frames[self.index],self.index,None))
+                entries.append(('single',self.target_asset['bones'],self.target_frames[self.index],self.index,
+                                None if self.camera_edit is None else self.camera_edit.transform))
             else:missing=True
         if OPENGL_VIEW and entries:
             self.draw_bone_entries(painter,entries)
@@ -374,11 +383,12 @@ class MotionView(ViewportBase):
                 if joints is None:joints=take.arrays['joints']
                 rig=take.arrays.get('rig')
                 points=body_points(joints[frame],rig[frame] if rig is not None else None,
-                                   take.target_asset,take.transform)
+                                   take.target_asset,self.scene_draw_transform(take))
                 entries.append((self.scene_names.get(take.ident,f'Person {take.ident}'),points))
         elif self.single_actor_visible and self.joints is not None and not self.mesh_error and self.mesh_presented_index==self.index:
             points=body_points(self.joints[self.index],
-                              self.target_frames[self.index] if self.target_frames is not None else None,self.target_asset)
+                              self.target_frames[self.index] if self.target_frames is not None else None,self.target_asset,
+                              None if self.camera_edit is None else self.camera_edit.transform)
             entries.append((self.actor_name,points))
         entries.extend(self.character_name_points)
         painter.save()
@@ -419,9 +429,14 @@ class MotionView(ViewportBase):
                 target[[0, 2]] = self.joints[i, 0, [0, 2]]
         return target + self.pan
 
+    def scene_draw_transform(self,take):
+        return take.transform if self.camera_edit is None else self.camera_edit.transform @ take.transform
+
     def scene_joint_points(self,take,frame):
-        points=take.arrays.get('raw_joints') if getattr(take,'native_required',False) else take.arrays.get('joints')
-        return points[frame]@take.transform[:3,:3].T+take.transform[:3,3] if points is not None else take.points(frame)
+        points=take.arrays.get('raw_joints') if getattr(take,'native_required',False) else None
+        if points is None:points=take.arrays['joints']
+        transform=self.scene_draw_transform(take)
+        return points[frame]@transform[:3,:3].T+transform[:3,3]
 
     def fit_view(self):
         self.pan[:] = 0
@@ -441,6 +456,12 @@ class MotionView(ViewportBase):
         if self.first_person_hands is None:
             self.scene_center[1]=self.floor+self.body_height*.5
         self.fit_view()
+        if self.object_workspace is not None:
+            from .object_view import object_draws
+            for _, _, (center, axes, size) in object_draws(self):
+                radius = np.linalg.norm(center-self.target()) + np.linalg.norm(size) / 2
+                aspect = max(.4, self.width()/max(1, self.height()))
+                self.distance = max(self.distance, radius * 1.2 / math.tan(math.radians(20)) / min(1., aspect))
         if self.character_workspace and OPENGL_VIEW and self.isValid():
             bounds=[]
             self.makeCurrent()
@@ -498,8 +519,9 @@ class MotionView(ViewportBase):
         return xy, view[..., 2], focal
 
     def mousePressEvent(self, event):
-        edit = self.first_person_camera_edit
+        edit = self.camera_edit or self.first_person_camera_edit or self.object_edit
         if edit is not None and event.button() == Qt.LeftButton and edit.begin(self, event.position()):
+            self.drag_point = None
             event.accept()
             return
         if event.button() == Qt.LeftButton:
@@ -512,7 +534,7 @@ class MotionView(ViewportBase):
         self.drag_point = event.position()
 
     def mouseReleaseEvent(self, event):
-        edit = self.first_person_camera_edit
+        edit = self.camera_edit or self.first_person_camera_edit or self.object_edit
         if edit is not None:
             edit.drag = None
         self.drag_point = None
@@ -520,12 +542,24 @@ class MotionView(ViewportBase):
             self._camera_update_timer.stop()
             self.update()
 
-    def request_camera_update(self):
-        # Keep every input delta, but submit only the latest camera per display
-        # interval. A single timer bounds work without an idle render loop.
+    def display_refresh_rate(self):
         screen = self.screen()
         rate = screen.refreshRate() if screen is not None else 60.
-        rate = min(240., max(30., rate if math.isfinite(rate) and rate > 0 else 60.))
+        return rate if math.isfinite(rate) and rate > 0 else 60.
+
+    def request_camera_update(self):
+        self.request_screen_update(min(240., max(30., self.display_refresh_rate())))
+
+    def request_playback_update(self, playback_rate):
+        display_rate = self.display_refresh_rate()
+        if playback_rate > display_rate:
+            self.request_screen_update(display_rate)
+        else:
+            self.update()
+
+    def request_screen_update(self, rate):
+        # The next paint uses the latest camera and pose. The media clock and
+        # streaming still advance independently of the screen.
         remaining = 1. / rate - (time.monotonic() - self._camera_paint_at)
         if remaining <= 0:
             self._camera_update_timer.stop()
@@ -534,7 +568,7 @@ class MotionView(ViewportBase):
             self._camera_update_timer.start(max(1, math.ceil(remaining * 1000)))
 
     def mouseMoveEvent(self, event):
-        edit = self.first_person_camera_edit
+        edit = self.camera_edit or self.first_person_camera_edit or self.object_edit
         if edit is not None:
             if edit.drag is not None and event.buttons() & Qt.LeftButton:
                 edit.move(event.position())
@@ -589,6 +623,12 @@ class MotionView(ViewportBase):
     def cleanup_gl(self):
         self.clear_characters()
         self.release_scene_renderers()
+        if self.object_renderers:
+            self.makeCurrent()
+            for renderer in self.object_renderers.values():
+                renderer.close()
+            self.object_renderers.clear()
+            self.doneCurrent()
         if self.mesh_renderer is not None:
             self.makeCurrent()
             self.mesh_renderer.close()
@@ -650,7 +690,7 @@ class MotionView(ViewportBase):
 
     def foot_lock_discs(self,index,joints,activity=None,floor=None):
         """Return at most two fixed-size circles on the displayed floor plane."""
-        if not self.show_foot_locks:return []
+        if not self.show_foot_locks or self.object_contacts_selected:return []
         active = activity if activity is not None else self.foot_lock_activity(index) if self.foot_lock_activity is not None else (False,False)
         discs = []
         if floor is None and getattr(self,'foot_lock_levels',None) is not None:
@@ -678,7 +718,7 @@ class MotionView(ViewportBase):
         source positions; using their centre avoids following fingertips or
         confusing the wrist pivot with the palm. No inference/mesh work here.
         """
-        if not self.show_foot_locks or frames is None:return []
+        if not self.show_foot_locks or self.object_contacts_selected or frames is None:return []
         active=activity if activity is not None else self.hand_lock_activity(index) if self.hand_lock_activity else (False,False)
         if frames.shape!=(52,4,4):return []
         points=frames[:,:3,3]
@@ -705,6 +745,89 @@ class MotionView(ViewportBase):
             selected=take.ident==self.scene_selected and self.path is not None and take.project==self.path.parent
             activity=None if selected else take.active_contacts(frame)[2:4]
             self.draw_hand_locks(painter,frame,rig[frame],activity,take.transform)
+
+    def set_body_contact_labels_visible(self, visible):
+        self.show_body_contact_labels = visible
+        self.update()
+
+    def body_contact_markers(self, frame, track, transform=None):
+        if not self.show_foot_locks or self.object_contacts_selected or track is None:
+            return []
+        markers = []
+        for point, floor, label in active_points(track, frame):
+            center = point.copy()
+            center[1] = floor + .008
+            circle = center + self._contact_circle
+            if transform is not None:
+                rotation, translation = transform[:3, :3], transform[:3, 3]
+                point = point @ rotation.T + translation
+                circle = circle @ rotation.T + translation
+            markers.append((point, circle, label))
+        return markers
+
+    def draw_body_contact_discs(self, painter, markers):
+        self.draw_contact_discs(painter, ((0, circle) for _, circle, _ in markers),
+                                (theme_color(*BODY_COLORS),))
+
+    def draw_body_contact_points(self, painter, markers):
+        if not markers:
+            return
+        points, depth, _ = self.project([point for point, _, _ in markers])
+        visible = [(QPointF(*point), marker[2]) for point, distance, marker in zip(points, depth, markers)
+                   if distance >= .08 and 0 <= point[0] < self.width() and 0 <= point[1] < self.height()]
+        radius = ui_px(4)
+        if self.show_body_contact_labels:
+            self.draw_body_contact_labels(painter, visible, radius + ui_px(6))
+        painter.setBrush(QColor(theme_color(*BODY_COLORS)))
+        painter.setPen(QPen(QColor(theme_color('#481716', '#ffffff')), 1.3))
+        for point, _ in visible:
+            painter.drawEllipse(point, radius, radius)
+
+    def draw_body_contact_labels(self, painter, points, gap):
+        painter.save()
+        font = QFont(painter.font())
+        font.setPixelSize(ui_px(12))
+        painter.setFont(font)
+        metrics = painter.fontMetrics()
+        padding = ui_px(5)
+        height = metrics.height() + ui_px(4)
+        bounds = QRectF(self.rect()).adjusted(2, 2, -2, -2)
+        placed = []
+        for point, label in points:
+            if not label or bounds.height() < height or bounds.width() <= 2*padding:
+                continue
+            text = metrics.elidedText(label, Qt.ElideRight, int(bounds.width()) - 2*padding)
+            width = metrics.horizontalAdvance(text) + 2*padding
+            distance = height + ui_px(3)
+            # Prefer nearby space across either side of the marker. Check only
+            # a few positions per point so dense multi-person scenes stay responsive.
+            candidates = []
+            for offset in (0, -1, 1, -2, 2):
+                top = min(max(point.y() - height/2 + offset*distance, bounds.top()), bounds.bottom() - height)
+                for x in (point.x() + gap, point.x() - gap - width):
+                    left = min(max(x, bounds.left()), bounds.right() - width)
+                    rect = QRectF(left, top, width, height)
+                    if not rect.adjusted(-2,-2,2,2).contains(point):
+                        candidates.append(rect)
+            if not candidates:
+                continue
+            rect = min(candidates, key=lambda r: sum(r.intersects(other) for _, _, other in placed))
+            placed.append((point, text, rect))
+
+        painter.setPen(QPen(QColor(theme_color('#e88c89', '#ab4745')), 1))
+        for point, _, rect in placed:
+            edge = QPointF(min(max(point.x(), rect.left()), rect.right()),
+                           min(max(point.y(), rect.top()), rect.bottom()))
+            painter.drawLine(point, edge)
+        background = QColor(theme_color('#241d20', '#fff6f5'))
+        background.setAlpha(235)
+        for _, text, rect in placed:
+            painter.setPen(QPen(QColor(theme_color('#795253', '#d9a5a2')), 1))
+            painter.setBrush(background)
+            painter.drawRoundedRect(rect, 3, 3)
+            painter.setPen(QColor(theme_color('#ffe5e2', '#742421')))
+            painter.drawText(rect, Qt.AlignCenter, text)
+        painter.restore()
 
     def correction_floor_geometry(self):
         if not getattr(self,'correction_floor_applicable',True):return None
@@ -784,7 +907,8 @@ class MotionView(ViewportBase):
                     asset=self.raw_asset['raw_asset']
                     frame=self.native_vertices[index]
                     self.draw_target('single',asset,frame,(asset['key'],index),
-                        (self.body_color.redF(),self.body_color.greenF(),self.body_color.blueF()))
+                        (self.body_color.redF(),self.body_color.greenF(),self.body_color.blueF()),
+                        transform=None if self.camera_edit is None else self.camera_edit.transform)
                     self.mesh_presented_index=index;self.mesh_error=None
                 except Exception as error:self.mesh_error='Cannot render target: '+str(error)
                 finally:painter.endNativePainting()
@@ -808,7 +932,8 @@ class MotionView(ViewportBase):
                 if self.mesh_binding is not None:self.mesh_renderer.bind_skin(self.mesh_binding)
                 self.mesh_renderer.deform(self.mesh_frames[index],(str(self.path),id(self.mesh_frames),index))
                 self.mesh_renderer.draw(*self._paint_camera,self.width(),self.height(),
-                    (self.body_color.redF(),self.body_color.greenF(),self.body_color.blueF()))
+                    (self.body_color.redF(),self.body_color.greenF(),self.body_color.blueF()),
+                    transform=None if self.camera_edit is None else self.camera_edit.transform)
                 self.mesh_presented_index = index
             except Exception as error:
                 self.mesh_error = "Cannot render SMPL-X Mesh: " + str(error)
@@ -826,25 +951,28 @@ class MotionView(ViewportBase):
             self.scene_renderers={};self.mesh_renderer.close();self.mesh_renderer=None
         if self.mesh_renderer is None:self.mesh_renderer=renderer_type()
 
-    def draw_people_scene(self,painter,actors,lines3d):
+    def draw_people_scene(self,painter,actors,lines3d,body_markers):
         self.scene_presented={};self.mesh_presented_index=None
         for take,frame in actors:
             points=take.arrays.get('raw_joints') if getattr(take,'native_required',False) else take.arrays.get('joints')
             joints=self.scene_joint_points(take,frame)
             if self.show_trajectory:
                 path_points=points if points is not None else take.arrays['joints']
-                trail=path_points[max(0,frame-90):frame+1,0]@take.transform[:3,:3].T+take.transform[:3,3]
+                transform=self.scene_draw_transform(take)
+                trail=path_points[max(0,frame-90):frame+1,0]@transform[:3,:3].T+transform[:3,3]
                 trail[:,1]=self.floor+.006
                 lines3d(np.stack([trail[:-1],trail[1:]],axis=1),self.scene_colors.get(take.ident,'#b5b5b5'),1.3)
-            from .foot_contacts import contact_levels
-            levels=contact_levels(getattr(take,'contact_track',None),frame)
-            floor=self.people_scene.contact_floor if levels is None else levels
-            if take.ident==self.scene_selected and self.path is not None and take.project==self.path.parent:
-                self.draw_foot_locks(painter,frame,joints,floor=floor)
-            else:self.draw_foot_locks(painter,frame,joints,take.active_contacts(frame),floor)
-        # Both contact types use the same background pass; all actor meshes
-        # and export bones subsequently occlude them.
-        self.draw_people_hand_locks(painter,actors)
+            if self.camera_edit is None:
+                from .foot_contacts import contact_levels
+                levels=contact_levels(take.contact_track,frame)
+                floor=self.people_scene.contact_floor if levels is None else levels
+                if take.ident==self.scene_selected and self.path is not None and take.project==self.path.parent:
+                    self.draw_foot_locks(painter,frame,joints,floor=floor)
+                else:self.draw_foot_locks(painter,frame,joints,take.active_contacts(frame),floor)
+        # The floor discs share a background pass behind all actor meshes.
+        if self.camera_edit is None:
+            self.draw_people_hand_locks(painter,actors)
+            self.draw_body_contact_discs(painter,body_markers)
         if OPENGL_VIEW and actors:
             painter.beginNativePainting()
             try:
@@ -857,7 +985,7 @@ class MotionView(ViewportBase):
                         asset=take.raw_asset['raw_asset']
                         color=QColor(self.scene_colors.get(take.ident,'#b5b5b5'))
                         self.draw_target(slot,asset,take.arrays['native'][frame],(asset['key'],frame),
-                            (color.redF(),color.greenF(),color.blueF()),take.transform,clear_depth=drawn==0)
+                            (color.redF(),color.greenF(),color.blueF()),self.scene_draw_transform(take),clear_depth=drawn==0)
                         drawn+=1;self.scene_presented[take.ident]=(str(take.project),frame)
                         if take.ident==self.scene_selected:self.mesh_presented_index=frame
                     for slot in list(self.target_renderers):
@@ -886,7 +1014,7 @@ class MotionView(ViewportBase):
                     renderer.deform(mesh[frame],(str(take.project),id(mesh),frame))
                     color=QColor(self.scene_colors.get(take.ident,'#b5b5b5'))
                     renderer.draw(*self._paint_camera,self.width(),self.height(),
-                        (color.redF(),color.greenF(),color.blueF()),transform=take.transform,clear_depth=slot==0)
+                        (color.redF(),color.greenF(),color.blueF()),transform=self.scene_draw_transform(take),clear_depth=slot==0)
                     self.scene_presented[take.ident]=(str(take.project),frame)
                     if take.ident==self.scene_selected:self.mesh_presented_index=frame
                 for ident in list(self.scene_renderers):
@@ -952,11 +1080,16 @@ class MotionView(ViewportBase):
         correction_plane_visible=self.first_person_hands is None and self.draw_correction_floor(painter,lines3d)
         self.name_labels_presented=[]
         bone_actors=[]
+        body_markers=[]
 
         if self.people_mode:
             if self.people_scene is not None:
                 actors=self.scene_actors()
-                self.draw_people_scene(painter,actors,lines3d)
+                if self.show_foot_locks and self.camera_edit is None:
+                    for take,frame in actors:
+                        shared=take.contact_track and take.contact_track.get('shared_world')
+                        body_markers.extend(self.body_contact_markers(frame,take.body_contacts,None if shared else take.transform))
+                self.draw_people_scene(painter,actors,lines3d,body_markers)
                 bone_actors=actors
             else:
                 painter.setPen(QColor(theme_color('#bcbcbc')))
@@ -964,7 +1097,7 @@ class MotionView(ViewportBase):
             if self.mesh_error:
                 painter.setPen(QColor(theme_color('#e0b06c')));painter.drawText(self.rect().adjusted(18,80,-100,-80),Qt.AlignTop|Qt.TextWordWrap,self.mesh_error)
         elif not self.single_actor_visible:
-            self._empty_people_notice=f'{self.actor_name} is hidden. Check it in the People list to show.'
+            self._empty_people_notice=f'{self.actor_name} is hidden. Check it in the Track tab to show.'
         elif self.joints is None and not (self.character_workspace and self.character_workspace.characters):
             painter.setPen(QColor(theme_color("#bcbcbc")))
             painter.drawText(self.rect().adjusted(25, 30, -25, -30), Qt.AlignCenter | Qt.TextWordWrap,
@@ -980,6 +1113,9 @@ class MotionView(ViewportBase):
             joints = self.joints[index, :22]
             # Root trajectory preserves world translation when following the actor.
             trail = self.joints[max(0, index - 90):index + 1, 0].copy() if self.show_trajectory else []
+            if self.camera_edit is not None:
+                joints=self.camera_edit.points(joints)
+                if len(trail):trail=self.camera_edit.points(trail)
             if len(trail):
                 trail[:, 1] = floor + .006
             xy, depth, focal = self.project(joints)
@@ -997,11 +1133,16 @@ class MotionView(ViewportBase):
                     painter.setBrush(shadow)
                     painter.drawEllipse(QRectF(center2d[0] - size, center2d[1] - size * 0.3, size * 2, size * 0.6))
             # Contact discs are behind the actual mesh, so feet occlude them.
-            self.draw_foot_locks(painter,index,joints)
-            if self.show_foot_locks and self.target_frames is not None:
-                self.draw_hand_locks(painter,index,self.target_frames[index])
+            if self.camera_edit is None:
+                self.draw_foot_locks(painter,index,joints)
+                if self.show_foot_locks and self.target_frames is not None:
+                    self.draw_hand_locks(painter,index,self.target_frames[index])
+                body_markers=self.body_contact_markers(index,self.body_contacts)
+                self.draw_body_contact_discs(painter,body_markers)
             # Floor arrow indicates the actor's forward direction, independent of camera.
             forward = self.rotations[index,0,:,2].copy() if self.rotations is not None else np.cross(joints[16]-joints[17],joints[12]-joints[0])
+            if self.rotations is not None and self.camera_edit is not None:
+                forward=self.camera_edit.transform[:3,:3]@forward
             forward[1] = 0
             forward /= max(np.linalg.norm(forward), 1e-7)
             root = np.array([joints[0, 0], floor + .012, joints[0, 2]])
@@ -1020,16 +1161,17 @@ class MotionView(ViewportBase):
             painter.drawText(QRectF(18, ui_px(39), self.width() - 36, ui_px(20)), Qt.AlignLeft, f"Frame {index + 1} / {len(self.joints)}")
             painter.drawText(QRectF(18, ui_px(60), self.width() - 36, ui_px(20)), Qt.AlignLeft,
                              f"X {joints[0, 0]:+.2f}   Z {joints[0, 2]:+.2f} m")
-        edit = self.first_person_camera_edit
+        edit = self.camera_edit or self.first_person_camera_edit
         if self.show_cameras or edit is not None:
             from .camera_tracks import at,geometry
             for camera,trail in self.camera_records:
                 scene_time = self.scene_time if edit is None else camera["start"]
                 matrix=at(camera,scene_time,self.camera_translation_scale)
                 if matrix is None:continue
-                edges,origin=geometry(camera,matrix,time=scene_time)
                 if edit is not None:
-                    edges, origin, trail = edit.points(edges), edit.points(origin), edit.points(trail)
+                    matrix=matrix@np.linalg.inv(edit.transform)
+                    trail=edit.points(trail)
+                edges,origin=geometry(camera,matrix,time=scene_time)
                 lines3d(edges,'#ffae42',1.4)
                 if len(trail)>1:lines3d(np.stack((trail[:-1],trail[1:]),axis=1),'#a48250',1.)
                 xy,z,_=self.project(origin)
@@ -1037,10 +1179,18 @@ class MotionView(ViewportBase):
                     painter.setPen(QColor(theme_color('#ffcc82')));painter.drawText(QPointF(xy[0]+5,xy[1]-5),camera['name'])
             if self.camera_message:
                 painter.setPen(QColor(theme_color('#e8c38d')));painter.drawText(self.rect().adjusted(18,125,-18,-18),Qt.AlignTop|Qt.TextWordWrap,self.camera_message)
-        characters_drawn=self.draw_characters(painter)
+        characters_drawn=self.draw_characters(painter) if self.camera_edit is None or self.people_mode else False
+        if self.object_workspace is not None:
+            from .object_view import draw_objects
+            try:
+                draw_objects(self, painter, OPENGL_VIEW, not characters_drawn and not self.people_scene and self.joints is None)
+            except (RuntimeError, OSError, ValueError, KeyError, TypeError) as exc:
+                painter.setPen(QColor('#e0b06c'))
+                painter.drawText(18, 124, f'Cannot display object tracks. {exc}')
         # Final independent depth layer: exported bones stay above characters,
         # with the same ordering whether Bone Overlay was on or off previously.
         self.draw_bones(painter,bone_actors)
+        self.draw_body_contact_points(painter,body_markers)
         if edit is not None:
             edit.draw(self, painter)
         if self.show_faces and self.face_archive is not None:
