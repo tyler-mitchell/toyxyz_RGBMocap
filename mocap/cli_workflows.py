@@ -172,7 +172,7 @@ def stage_settings(args, state, corrected):
     defaults = saved('default_settings')
     defaults = defaults if isinstance(defaults, dict) else {}
     model = args.model
-    if model != 'flowhmr' and any(getattr(args, name) is not None for name in ('fast_sam','hamer','camera_interval')):
+    if model != 'flowhmr' and any(getattr(args, name) is not None for name in ('fast_sam','hand_stride4','hamer','camera_interval')):
         raise ValueError('Those camera sampling or hand settings apply to FlowHMR.')
     if model != 'flowhmr' and args.vggt_opt is not None:
         raise ValueError('--vggt-opt applies to FlowHMR and MAMMA.')
@@ -204,6 +204,8 @@ def stage_settings(args, state, corrected):
             flow['camera_interval'] = -1 if args.camera == 'static' else 0
         if args.camera_interval is not None:
             flow['camera_interval'] = args.camera_interval
+        if args.hand_stride4 is not None:
+            flow['sam_hand_stride4'] = args.hand_stride4
         for key in ('fast_sam', 'hamer', 'vggt_opt'):
             if getattr(args,key) is not None:
                 flow[key] = getattr(args,key)

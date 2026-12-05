@@ -28,7 +28,7 @@ def saved_options(project, state):
         if not isinstance(value, bool):
             raise ValueError('Invalid FlowHMR setting: '+key+'; expected on or off')
         result[key] = value
-    if result['hamer']:result.update(fast_sam=True,sam_hand_stride4=True)
+    if result['hamer']:result.update(fast_sam=True)
     return result
 
 
