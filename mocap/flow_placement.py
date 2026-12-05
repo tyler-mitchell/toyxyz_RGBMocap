@@ -54,7 +54,6 @@ def context(project,generated=False):
     project=Path(project);root=scene_root(project)
     state=json.loads((project/'project.json').read_text(encoding='utf-8'))
     inputs={name:file_stat(project/name) for name in ('flow_prediction.pt','flow_placement.json','flow_camera.npz','tracking.npz')}
-    if (project/'flow_sam_pose.npz').is_file():inputs['flow_sam_pose.npz']=file_stat(project/'flow_sam_pose.npz')
     from .flow_hamer import prediction_name
     selected=prediction_name(project,generated=generated)
     if selected!='flow_prediction.pt':inputs[selected]=file_stat(project/selected)
@@ -125,12 +124,6 @@ def ensure(project,generated=False,body=None):
     placed={k:v.clone() if isinstance(v,torch.Tensor) else v for k,v in raw.items()}
     placed['rot6d'][0,:,0]=rotation_matrix_to_rot6d(q@rot6d_to_rotation_matrix(raw['rot6d'][0,:,0]))
     placed['trans'][0]=(raw['trans'][0]+torch.from_numpy(rest))@q.T-torch.from_numpy(rest)+offset
-    if (project/'flow_sam_pose.npz').is_file():
-        from .flow_upper_body import follow_sam
-        with np.load(project/'flow_sam_pose.npz',allow_pickle=False) as data:keypoints=data['keypoints']
-        if len(keypoints)==n:
-            local=follow_sam(keypoints,rot6d_to_rotation_matrix(placed['rot6d'][0]).double().numpy(),body.parents.numpy(),fit['camera_rotation'])
-            placed['rot6d'][0]=rotation_matrix_to_rot6d(torch.from_numpy(local).to(placed['rot6d'].dtype))
     placed['root_rot6d']=placed['rot6d'][:,:,0];placed['body_rot6d']=placed['rot6d'][:,:,1:]
     # Upstream debug fields are in take WV, not the committed scene WV.
     for key in ('local_joints_positions','smooth_root_pos','pelvis_world'):placed.pop(key,None)
