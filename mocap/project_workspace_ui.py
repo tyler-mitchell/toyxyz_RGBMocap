@@ -69,7 +69,8 @@ PROJECT_DEFAULT_GROUPS = ('flow_options', 'exmr_options', 'prompthmr_options', '
 DEFAULT_RESOURCE_MODE = 'auto'
 GVHMR_DEFAULTS = dict(htd=True, footmr=True, handflow=True)
 FLOW_DEFAULTS = dict(camera_interval=0, vggt_opt=DEFAULT_ENABLED, fast_sam=True, sam_batch4=True, sam_gpu_crop=True,
-                     sam_hand_stride4=True, hamer=False, flow_guidance=1.)
+                     sam_hand_stride4=True, hamer=False, sam_upper_body=True, face_head=True, sam_pelvis_height=True,
+                     flow_guidance=1.)
 
 
 class DefaultSettingsDialog(QDialog):
@@ -157,6 +158,9 @@ class ModelWorkspace:
         self.flow_gpu_crop.setChecked(flow['sam_gpu_crop'])
         self.flow_hand_stride4.setChecked(flow['sam_hand_stride4'])
         self.flow_hamer.setChecked(flow['hamer'])
+        self.flow_sam_upper_body.setChecked(flow['sam_upper_body'])
+        self.flow_face_head.setChecked(flow['face_head'])
+        self.flow_sam_pelvis_height.setChecked(flow['sam_pelvis_height'])
         self.flow_guidance.setValue(flow['flow_guidance'])
         exmr = {**EXMR_DEFAULTS, **settings.get('exmr_options', {})}
         self.exmr_camera.setCurrentIndex(self.exmr_camera.findData(exmr['static_camera']))
