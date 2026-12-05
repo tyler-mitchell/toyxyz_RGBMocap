@@ -9,7 +9,7 @@ import numpy as np
 from .result_artifacts import file_stat
 from .storage import atomic_json
 
-VERSION=2
+VERSION=3
 
 
 def wv_rotation(rotation):
