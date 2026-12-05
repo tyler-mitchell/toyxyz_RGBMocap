@@ -304,7 +304,7 @@ def _features(project, emit, low_memory, camera_intrinsics):
         lambda:build_extractor(torch.device('cuda'),fast=fast,low_memory=low_memory))
     cap=cv2.VideoCapture(str(project/'input.mp4'));cap.set(cv2.CAP_PROP_N_THREADS,2) if hasattr(cv2,'CAP_PROP_N_THREADS') else None
     from .flow_sam import extract_tokens
-    tokens=torch.empty((n,3072),dtype=torch.float32);anchors=[];keypoints=np.full((n,70,3),np.nan,np.float32)
+    tokens=torch.empty((n,3072),dtype=torch.float32);anchors=[]
     from .flow_hamer import enabled as hamer_enabled
     hand_boxes=np.empty((n,2,4),np.float32) if hamer_enabled(project) else None
     from .flow_hand_sampling import sample_indices,interpolate_hands
@@ -335,24 +335,23 @@ def _features(project, emit, low_memory, camera_intrinsics):
                         enabled=options['sam_batch4'],low_memory=low_memory,gpu_crops=options['sam_gpu_crop']))
                     captured=[] if hand_boxes is not None else None
                     values, outputs, batch_limit = extract_bounded(extractor, images, boxes[begin:begin+count],
-                        torch.from_numpy(k[None]), gpu_crops=options['sam_gpu_crop'], placement=True,
+                        torch.from_numpy(k[None]), gpu_crops=options['sam_gpu_crop'], placement=begin<placement_frames,
                         limit=batch_limit,emit=emit,
                         hand_indices=(hand_samples[(hand_samples>=begin)&(hand_samples<begin+count)]-begin).tolist() if options['sam_hand_stride4'] else None,
                         **({'hand_boxes':captured} if captured is not None else {}))
                     if hand_boxes is not None:hand_boxes[begin:begin+count]=np.concatenate(captured)
                 else:
                     token, outputs = extract_tokens(extractor, images[0], boxes[begin:begin+1],
-                        torch.from_numpy(k[None]), placement=True)
+                        torch.from_numpy(k[None]), placement=begin<placement_frames)
                     values = token[None]
                 if values.shape != (count,3072) or not torch.isfinite(values).all():
                     raise ValueError(f'Body/hand feature extraction failed at frame {begin+1}')
                 tokens[begin:begin+count] = values.float()
                 for offset, person in enumerate(outputs):
                     index = begin+offset
-                    # SAM 3D Body's own MHR70 keypoints, metres in original OpenCV camera coordinates.
-                    keypoints[index] = person['pred_keypoints_3d']+person['pred_cam_t']
-                    if index >= min(n,placement_frames):continue
-                    pelvis = keypoints[index][[9,10]].mean(0)
+                    if index >= min(n,placement_frames):break
+                    # MHR70 hips, metres in original OpenCV camera coordinates.
+                    pelvis = person['pred_keypoints_3d'][[9,10]].mean(0)+person['pred_cam_t']
                     if np.isfinite(pelvis).all() and pelvis[2]>.05:anchors.append([index,*pelvis.tolist()])
                 if begin//10 != (begin+count)//10 or begin+count==n:
                     emit('progress',current=begin+count,total=n,message='Extract body and hand features (Fast SAM)' if fast else 'Extract body and hand features (Original SAM)')
@@ -371,11 +370,6 @@ def _features(project, emit, low_memory, camera_intrinsics):
             os.replace(temporary,target)
         finally:temporary.unlink(missing_ok=True)
     save_tensor(project/'flow_tokens.pt',tokens)
-    target=project/'flow_sam_pose.npz';temporary=target.with_name(target.name+'.'+uuid.uuid4().hex+'.partial')
-    try:
-        with temporary.open('wb') as stream:np.savez(stream,keypoints=keypoints,intrinsics=k)
-        os.replace(temporary,target)
-    finally:temporary.unlink(missing_ok=True)
     atomic_json(project/'flow_placement.json',dict(camera_pelvis=anchors,intrinsics=k.tolist(),method='Constant X/Z placement from SAM MHR70 pelvis; native FlowHMR height and motion retained'))
     return project/'flow_tokens.pt'
 
@@ -513,7 +507,7 @@ def run_stage(project,stage,result,emit,force=False):
         output=prepare(project,emit)
     outputs=[output.name]
     if stage=='flow_camera' and root!=project:outputs.append('flow_camera_sources.json')
-    if stage=='flow_features':outputs+=['flow_placement.json','flow_sam_pose.npz']
+    if stage=='flow_features':outputs.append('flow_placement.json')
     if stage=='flowhmr':outputs+=['flow_prediction.pt','initial_sources.json','flow_world.json']
     if hamer_enabled(project):
         if stage=='flow_features':outputs.append('flow_hand_boxes.npy')
