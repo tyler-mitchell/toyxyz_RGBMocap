@@ -70,7 +70,7 @@ def parser():
                      help='FlowHMR camera sampling interval in frames (-1 static, 0 auto).')
     rec.add_argument('--vggt-opt', action=argparse.BooleanOptionalAction,
                      help='Use lower-memory VGGT-Omega for FlowHMR or MAMMA automatic cameras (on by default).')
-    for option in ('--fast-sam', '--hand-stride4', '--hamer', '--htd', '--footmr', '--handflow'):
+    for option in ('--fast-sam', '--hand-stride4', '--hamer', '--sam-upper-body', '--face-head', '--htd', '--footmr', '--handflow'):
         rec.add_argument(option, action=argparse.BooleanOptionalAction)
     camera_refinement_flag(rec, 'Save the background camera refinement preference (FlowHMR / ExMR).')
     correction_flags(rec)

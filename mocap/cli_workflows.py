@@ -172,7 +172,7 @@ def stage_settings(args, state, corrected):
     defaults = saved('default_settings')
     defaults = defaults if isinstance(defaults, dict) else {}
     model = args.model
-    if model != 'flowhmr' and any(getattr(args, name) is not None for name in ('fast_sam','hand_stride4','hamer','camera_interval')):
+    if model != 'flowhmr' and any(getattr(args, name, None) is not None for name in ('fast_sam','hand_stride4','hamer','sam_upper_body','face_head','camera_interval')):
         raise ValueError('Those camera sampling or hand settings apply to FlowHMR.')
     if model != 'flowhmr' and args.vggt_opt is not None:
         raise ValueError('--vggt-opt applies to FlowHMR and MAMMA.')
@@ -199,7 +199,7 @@ def stage_settings(args, state, corrected):
     if model == 'flowhmr':
         from .vggt_camera_opt import DEFAULT_ENABLED
         flow = dict(camera_interval=0, fast_sam=True, sam_batch4=True, sam_gpu_crop=True,
-                    sam_hand_stride4=True, hamer=False, vggt_opt=DEFAULT_ENABLED)
+                    sam_hand_stride4=True, hamer=False, sam_upper_body=True, face_head=True, vggt_opt=DEFAULT_ENABLED)
         for values in (defaults.get('flow_options', {}), state.get('flow_options', {})):
             flow.update({key: value for key, value in values.items() if key in flow and type(value) is type(flow[key])})
         if args.camera is not None:
@@ -208,8 +208,8 @@ def stage_settings(args, state, corrected):
             flow['camera_interval'] = args.camera_interval
         if args.hand_stride4 is not None:
             flow['sam_hand_stride4'] = args.hand_stride4
-        for key in ('fast_sam', 'hamer', 'vggt_opt'):
-            if getattr(args,key) is not None:
+        for key in ('fast_sam', 'hamer', 'sam_upper_body', 'face_head', 'vggt_opt'):
+            if getattr(args,key,None) is not None:
                 flow[key] = getattr(args,key)
     return MOTION_TOOLS[model].stages(correction=corrected), result_kind(correction=corrected), flow
 
@@ -341,6 +341,7 @@ def reconstruct(args, report):
                      fps_mode=args.fps_mode)
     project = run_jobs(jobs, None, env, report)
     if not discovery:
+        track_faces(project, flow, None, report)
         return reconstruction_result(args, project, result=kind)
 
     group = load_people(project)
@@ -389,7 +390,19 @@ def reconstruct(args, report):
     run_jobs(grouped_take_jobs(project, inference, [], post), project, env, report)
     if args.model != 'flowhmr':
         prepare_people_scene(project, env, report)
+    track_faces(project, flow, names, report)
     return reconstruction_result(args, project, result=kind, takes=[str(path) for path in published])
+
+
+def track_faces(project, flow, people, report):
+    """FlowHMR's face head reads the face track, so a reconstruction with it on tracks the faces it reconstructed."""
+    if flow is None or not (flow['sam_upper_body'] and flow['face_head']):
+        return
+    from .face_data import root_for
+    flags = ['--project', str(root_for(project))]
+    for ident in people or [1]:
+        flags += ['--person', str(ident)]
+    run_worker('face_track', flags, environment('auto'), report)
 
 
 def select_takes(args):

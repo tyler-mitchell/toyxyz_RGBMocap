@@ -30,6 +30,8 @@ DEFAULT_SETTINGS = {
         'sam_gpu_crop': ('flow_gpu_crop', None),
         'sam_hand_stride4': ('flow_hand_stride4', None),
         'hamer': ('flow_hamer', None),
+        'sam_upper_body': ('flow_sam_upper_body', None),
+        'face_head': ('flow_face_head', None),
         'refine_camera_rotation': ('flowhmr_background', None),
     }),
     'exmr_options': ('ExMR', {
@@ -117,7 +119,8 @@ class ModelWorkspace:
         return dict(camera_interval=self.flow_sampling.currentData(), vggt_opt=self.flow_vggt_opt.isChecked(),
                     fast_sam=self.fast_sam.isChecked(),
                     sam_batch4=self.flow_batch4.isChecked(), sam_gpu_crop=self.flow_gpu_crop.isChecked(),
-                    sam_hand_stride4=self.flow_hand_stride4.isChecked(),hamer=self.flow_hamer.isChecked())
+                    sam_hand_stride4=self.flow_hand_stride4.isChecked(),hamer=self.flow_hamer.isChecked(),
+                    sam_upper_body=self.flow_sam_upper_body.isChecked(),face_head=self.flow_face_head.isChecked())
 
     def workspace_settings(self):
         return dict(result=self.active_result,correction=self.selected_correction_options(),

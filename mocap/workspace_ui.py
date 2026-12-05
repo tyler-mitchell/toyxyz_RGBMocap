@@ -539,6 +539,14 @@ def build_workspace(w):
     w.flow_hamer.setToolTip(tooltip_text('Use HaMeR for more accurate finger tracking with every-frame hand inference and ExMR crop/rotation smoothing. Accuracy varies; jitter can remain. Slower and uses additional VRAM. Keeps FlowHMR body, wrists and movement. Requires HaMeR and MANO files. Automatically enables Fast SAM and 4-Frame Hand Sampling. Applies on Reconstruct 3D.'))
     flow_camera.addWidget(w.flow_hamer)
     w.flow_hamer.toggled.connect(lambda _: w.update_readiness())
+    w.flow_sam_upper_body=QCheckBox('SAM Upper Body')
+    w.flow_sam_upper_body.setToolTip(tooltip_text('Turn the spine, collars, neck and head to SAM 3D Body\'s per-frame keypoints wherever its skeleton is plausible. Keeps FlowHMR\'s placement, legs and hands. Applies on Prepare Preview.'))
+    w.flow_face_head=QCheckBox('Head from Face Track')
+    w.flow_face_head.setToolTip(tooltip_text('Take the head rotation from the face track on frames where the face was tracked facing the camera. Uses the face track (Face Capture, or the CLI reconstruction, which tracks faces when this is on). Requires SAM Upper Body. Applies on Prepare Preview.'))
+    for check in (w.flow_sam_upper_body,w.flow_face_head):
+        check.setChecked(True)
+        flow_camera.addWidget(check)
+        check.toggled.connect(lambda _: w.update_readiness())
     flow_camera.addWidget(QLabel('Camera / Sampling'))
     w.flow_sampling = QComboBox()
     for label, interval in [('Moving / Unknown - Auto', 0), ('Static Camera', -1), ('Every Frame', 1), ('Every 2 Frames', 2), ('Every 5 Frames', 5), ('Every 10 Frames', 10), ('Every 30 Frames', 30)]:
