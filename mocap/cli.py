@@ -72,6 +72,8 @@ def parser():
                      help='Use lower-memory VGGT-Omega for FlowHMR or MAMMA automatic cameras (on by default).')
     for option in ('--fast-sam', '--hand-stride4', '--hamer', '--sam-upper-body', '--face-head', '--sam-pelvis-height', '--htd', '--footmr', '--handflow'):
         rec.add_argument(option, action=argparse.BooleanOptionalAction)
+    rec.add_argument('--flow-guidance', type=float, metavar='SCALE',
+                     help='FlowHMR classifier-free guidance, saved: 1 (default) samples the prior conditioned on the video; above 1 follows the per-frame video evidence more closely (about twice the FlowHMR time and memory).')
     camera_refinement_flag(rec, 'Save the background camera refinement preference (FlowHMR / ExMR).')
     correction_flags(rec)
 

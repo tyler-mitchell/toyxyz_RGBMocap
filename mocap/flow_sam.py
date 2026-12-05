@@ -13,8 +13,8 @@ import sys
 FAST_COMMIT = 'd72aa36913a1673ace029d345f437561a85ec9e2'
 
 
-def saved_options(project, state):
-    """New processing defaults on; saved off is retained, including scene takes."""
+def _flow_options(project, state):
+    """The saved FlowHMR options: a person take reads its people project's."""
     import json
     project = Path(project)
     options = state.get('flow_options', {})
@@ -22,6 +22,12 @@ def saved_options(project, state):
         root = (project / state['people_root']).resolve()
         if project.resolve().is_relative_to(root) and (root / 'people.json').is_file():
             options = json.loads((root / 'project.json').read_text(encoding='utf-8')).get('flow_options', options)
+    return options
+
+
+def saved_options(project, state):
+    """New processing defaults on; saved off is retained, including scene takes."""
+    options = _flow_options(project, state)
     result = {}
     for key in ('fast_sam', 'sam_batch4', 'sam_gpu_crop', 'sam_hand_stride4', 'hamer', 'sam_upper_body', 'face_head', 'sam_pelvis_height'):
         value = options.get(key, key!='hamer')
@@ -30,6 +36,16 @@ def saved_options(project, state):
         result[key] = value
     if result['hamer']:result.update(fast_sam=True)
     return result
+
+
+def saved_guidance(project, state):
+    """FlowHMR's classifier-free guidance scale (it trains with 10% of conditions zeroed): 1 samples the motion prior
+    conditioned on the video; s > 1 extrapolates the velocity toward the conditioned one, s * (v_video - v_prior) + v_prior,
+    so the generated motion follows the per-frame SAM evidence more closely, at twice the transformer batch."""
+    value = _flow_options(project, state).get('flow_guidance', 1.)
+    if type(value) not in (int, float) or not 1 <= value <= 10:
+        raise ValueError('Invalid FlowHMR guidance: expected a scale from 1 to 10')
+    return float(value)
 
 
 def saved_fast_sam(project, state):

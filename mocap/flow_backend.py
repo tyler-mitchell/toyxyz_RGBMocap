@@ -196,6 +196,9 @@ def identity(project,stage):
         code['hamer_boxes']=hamer
         code['sam_pose']=['keypoints','rotations']  # flow_sam_pose.npz contents: older captures lack the rotations
     if stage=='flowhmr' and hamer:code['hamer']=hamer_identity()
+    if stage=='flowhmr':
+        from .flow_sam import saved_guidance
+        code['guidance']=saved_guidance(project,state)
     import torch
     signature = dict(version=VERSION,stage=stage,inputs=files,camera_interval=selected if stage=='flow_camera' else None,
         models={key:file_stat(BY_KEY[key].path) for key in STAGE_REQUIREMENTS[stage] if not (stage=='flow_camera' and selected==-1)},
@@ -416,8 +419,11 @@ def infer(project,emit):
     emit('info',message='FlowHMR attention: query batches of 256; FP32, full temporal context, 20 ODE steps.')
     emit('progress',current=0,total=20,message='FlowHMR: integrate 20 ODE steps')
     from .flow_camera import relative_camera
+    from .flow_sam import saved_guidance
+    guidance=saved_guidance(project,state)
+    if guidance>1:emit('info',message=f'FlowHMR classifier-free guidance {guidance:g}: the motion follows the video evidence more closely than the prior.')
     with torch.inference_mode():
-        output=pipeline.generate(feature=build_feature_dict(tokens,relative_camera(rt),torch.device('cuda')),seeds=[0],length=n,cfg_scale=1.0)
+        output=pipeline.generate(feature=build_feature_dict(tokens,relative_camera(rt),torch.device('cuda')),seeds=[0],length=n,cfg_scale=guidance)
     output={key:value.detach().cpu() if isinstance(value,torch.Tensor) else value for key,value in output.items()}
     validate_motion(output,n)
     save_tensor(project/'flow_prediction.pt',output)  # untouched official prediction

@@ -172,7 +172,7 @@ def stage_settings(args, state, corrected):
     defaults = saved('default_settings')
     defaults = defaults if isinstance(defaults, dict) else {}
     model = args.model
-    if model != 'flowhmr' and any(getattr(args, name, None) is not None for name in ('fast_sam','hand_stride4','hamer','sam_upper_body','face_head','sam_pelvis_height','camera_interval')):
+    if model != 'flowhmr' and any(getattr(args, name, None) is not None for name in ('fast_sam','hand_stride4','hamer','sam_upper_body','face_head','sam_pelvis_height','flow_guidance','camera_interval')):
         raise ValueError('Those camera sampling or hand settings apply to FlowHMR.')
     if model != 'flowhmr' and args.vggt_opt is not None:
         raise ValueError('--vggt-opt applies to FlowHMR and MAMMA.')
@@ -199,9 +199,13 @@ def stage_settings(args, state, corrected):
     if model == 'flowhmr':
         from .vggt_camera_opt import DEFAULT_ENABLED
         flow = dict(camera_interval=0, fast_sam=True, sam_batch4=True, sam_gpu_crop=True,
-                    sam_hand_stride4=True, hamer=False, sam_upper_body=True, face_head=True, sam_pelvis_height=True, vggt_opt=DEFAULT_ENABLED)
+                    sam_hand_stride4=True, hamer=False, sam_upper_body=True, face_head=True, sam_pelvis_height=True, flow_guidance=1., vggt_opt=DEFAULT_ENABLED)
         for values in (defaults.get('flow_options', {}), state.get('flow_options', {})):
             flow.update({key: value for key, value in values.items() if key in flow and type(value) is type(flow[key])})
+        if getattr(args, 'flow_guidance', None) is not None:
+            if not 1 <= args.flow_guidance <= 10:
+                raise ValueError('--flow-guidance is a scale from 1 to 10.')
+            flow['flow_guidance'] = args.flow_guidance
         if args.camera is not None:
             flow['camera_interval'] = -1 if args.camera == 'static' else 0
         if args.camera_interval is not None:
