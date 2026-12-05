@@ -37,6 +37,12 @@ def _globals(local, parents):
     return world
 
 
+def _fill(change, valid):
+    """Per-frame rotation vectors with each rejected frame's value interpolated from the kept frames around it."""
+    frames = np.arange(len(change))
+    return np.stack([np.interp(frames, frames[valid], column[valid]) for column in change.T], -1)
+
+
 def _spread(local, parents, joints, change):
     """Turn the bones below `joints` by `change` (world rotation vectors per frame), split evenly over them."""
     step = Rotation.from_rotvec(change / len(joints))
@@ -60,8 +66,8 @@ def _shrug(local, parents, offsets, chest, points, valid):
         target = offset.apply(seen)
         axis = np.cross(generated, target)
         angle = np.arctan2(np.linalg.norm(axis, axis=-1), (generated * target).sum(-1))
-        turn = np.where(valid[:, None], axis / (np.linalg.norm(axis, axis=-1, keepdims=True) + 1e-9) * angle[:, None], 0.)
-        local = _spread(local, parents, (collar,), gaussian_filter1d(body.apply(turn), 1, axis=0))
+        turn = axis / (np.linalg.norm(axis, axis=-1, keepdims=True) + 1e-9) * angle[:, None]
+        local = _spread(local, parents, (collar,), gaussian_filter1d(_fill(body.apply(turn), valid), 1, axis=0))
     return local
 
 
@@ -72,6 +78,14 @@ def follow_sam(keypoints, local, parents, camera, offsets):
     if valid.sum() < 2:
         return local
     points = np.nan_to_num(keypoints)
+    # A frame whose torso, shoulder or ear span leaves a quarter of the take's median is a misdetection
+    # (another person's box, a half-visible body), not motion: keep FlowHMR's pose there.
+    spans = np.linalg.norm(np.stack((points[:, 69] - (points[:, 9] + points[:, 10]) / 2,
+                                     points[:, 68] - points[:, 67], points[:, 4] - points[:, 3]), 1), axis=-1)
+    ratio = spans / np.median(spans[valid], axis=0)
+    valid &= ((ratio > .75) & (ratio < 4 / 3)).all(1)
+    if valid.sum() < 2:
+        return local
     ears, neck = (points[:, 3] + points[:, 4]) / 2, points[:, 69]
     # Hips to neck sets the chest's lean and roll; the acromions, which also shrug, only set where it faces.
     chest = _basis(points[:, 68] - points[:, 67], neck - (points[:, 9] + points[:, 10]) / 2, upright=True)
@@ -81,7 +95,7 @@ def follow_sam(keypoints, local, parents, camera, offsets):
 
     generated = Rotation.from_matrix(_globals(local, parents)[:, 9])
     target = seen * (generated[valid].inv() * seen[valid]).mean().inv()
-    change = np.where(valid[:, None], (target * generated.inv()).as_rotvec(), 0.)
+    change = _fill((target * generated.inv()).as_rotvec(), valid)
     local = _spread(local, parents, SPINE, gaussian_filter1d(change, 1, axis=0))
     local = _shrug(local, parents, offsets, chest, points, valid)
 
@@ -90,5 +104,5 @@ def follow_sam(keypoints, local, parents, camera, offsets):
     on_chest = Rotation.from_matrix(np.where(valid[:, None, None], chest.transpose(0, 2, 1) @ head, np.eye(3)))
     generated_on_chest = body.inv() * generated
     target = on_chest * (generated_on_chest[valid].inv() * on_chest[valid]).mean().inv()
-    change = np.where(valid[:, None], (body * target * generated_on_chest.inv() * body.inv()).as_rotvec(), 0.)
+    change = _fill((body * target * generated_on_chest.inv() * body.inv()).as_rotvec(), valid)
     return _spread(local, parents, NECK, gaussian_filter1d(change, 1, axis=0))
